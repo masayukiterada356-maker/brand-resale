@@ -4,3 +4,4 @@ logs/
 work/
 last-error.txt
 test/fake-sites/posted_*.json
+PAUSE

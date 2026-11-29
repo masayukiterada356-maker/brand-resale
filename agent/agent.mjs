@@ -444,6 +444,12 @@ async function ensureLoggedIn(page, site) {
 }
 
 const cmd = process.argv[2] || 'run';
+// 一時停止の札：このフォルダに PAUSE というファイルがある間は、自動の作業（下書き・値下げ・止め忘れチェック）をしない
+// （手で打つ login・check・listings・update はできる）
+if (['run', 'price', 'check-stops'].includes(cmd) && existsSync(join(HERE, 'PAUSE'))) {
+  log(`一時停止中（${join(HERE, 'PAUSE')} があるため、${cmd} はしません）`);
+  process.exit(0);
+}
 const cfg = await loadConfig().catch((e) => { log(e.message); process.exit(1); });
 try {
   if (cmd === 'login') await cmdLogin(cfg);
