@@ -108,6 +108,7 @@ export function listListings(page) {
     linkPattern: /(item\.fril\.jp\/[0-9a-f]{16,}|fril\.jp\/item\/[0-9a-z]{8,}\/edit)/,
     idFrom: (h) => (/item\.fril\.jp\/([0-9a-f]{16,})/.exec(h) || /fril\.jp\/item\/([0-9a-z]{8,})\/edit/.exec(h) || [])[1],
     toUrl: (id) => `https://item.fril.jp/${id}`,
+    waitPriceMs: 25000, // ラクマは価格が出るまで時間がかかる
   });
 }
 export function dropPrice(page, item) {

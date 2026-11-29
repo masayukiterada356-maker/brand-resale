@@ -9,28 +9,9 @@ const yenOf = (s) => {
 };
 
 // 出品中の一覧のページから、商品のリンク・タイトル・価格を集める（下までスクロールして全部読む）
-export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl }) {
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await pause(2500, 4000);
-  // 下までスクロールし、「もっと見る」があれば押す（なくなるまで・最大20回）
-  for (let round = 0; round < 20; round++) {
-    let lastCount = -1;
-    for (let i = 0; i < 30; i++) {
-      const n = await page.locator('a[href]').count();
-      if (n === lastCount) break;
-      lastCount = n;
-      await page.mouse.wheel(0, 4000);
-      await pause(800, 1400);
-    }
-    const more = await byText(page, 'button, a, div[role="button"]', 'もっと見る', { exact: false })
-      || await byText(page, 'button, a, div[role="button"]', 'さらに表示', { exact: false });
-    if (!more) break;
-    await more.scrollIntoViewIfNeeded().catch(() => {});
-    await more.click().catch(() => {});
-    await pause(2000, 3000);
-  }
-  // 商品カード：リンクから上にたどり、ほかの商品のリンクを含まない一番大きい枠の文字を使う（価格がリンクの外にある画面もあるため）
-  const raw = await page.$$eval('a[href]', (as, src) => {
+// 1ページ分のカードを集める（商品のリンクから上にたどり、ほかの商品のリンクを含まない一番大きい枠の文字）
+async function collectCards(page, linkPattern) {
+  return page.$$eval('a[href]', (as, src) => {
     const re = new RegExp(src);
     return as.filter((a) => re.test(a.href)).map((a) => {
       let card = a;
@@ -43,16 +24,65 @@ export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl }) 
       return { href: a.href, text: (card.innerText || a.getAttribute('aria-label') || '').trim() };
     });
   }, linkPattern.source);
+}
+
+// 価格が後から出る画面（ラクマ）：価格が表示されるまで待つ
+async function waitForPrices(page, linkPattern, maxMs) {
+  const end = Date.now() + maxMs;
+  while (Date.now() < end) {
+    const cards = await collectCards(page, linkPattern);
+    if (cards.length && cards.filter((c) => yenOf(c.text)).length >= Math.ceil(cards.length * 0.8)) return;
+    await sleep(1000);
+  }
+}
+
+// 出品中の一覧を全部読む：下までスクロール →「もっと見る」→ 次のページ、を繰り返す
+export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl, waitPriceMs = 0 }) {
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await pause(2500, 4000);
   const out = new Map();
-  for (const r of raw) {
-    const id = idFrom(r.href);
-    if (!id) continue;
-    const lines = r.text.split('\n').map((x) => x.trim()).filter(Boolean);
-    const title = lines.find((l) => !/^[¥￥\d,\s円]+$|いいね|コメント|公開停止|販売中|出品中|^\d+$/.test(l) && l.length > 3) || '';
-    const prev = out.get(id);
-    const paused = /公開停止|出品停止|一時停止中|非公開/.test(r.text) || prev?.paused || false;
-    const item = { external_id: id, title: title || prev?.title || '', price: yenOf(r.text) ?? prev?.price ?? null, url: toUrl(id), paused };
-    out.set(id, item);
+  const add = (cards) => {
+    for (const r of cards) {
+      const id = idFrom(r.href);
+      if (!id) continue;
+      const lines = r.text.split('\n').map((x) => x.trim()).filter(Boolean);
+      const title = lines.find((l) => !/^[¥￥\d,\s円]+$|いいね|コメント|公開停止|販売中|出品中|^\d+$|^編集$|^削除$/.test(l) && l.length > 3) || '';
+      const prev = out.get(id);
+      const paused = /公開停止|出品停止|一時停止中|非公開/.test(r.text) || prev?.paused || false;
+      out.set(id, { external_id: id, title: title || prev?.title || '', price: yenOf(r.text) ?? prev?.price ?? null, url: toUrl(id), paused });
+    }
+  };
+
+  for (let pageNo = 0; pageNo < 15; pageNo++) {
+    // 下までスクロールし、「もっと見る」があれば押す
+    for (let round = 0; round < 20; round++) {
+      let lastCount = -1;
+      for (let i = 0; i < 30; i++) {
+        const n = await page.locator('a[href]').count();
+        if (n === lastCount) break;
+        lastCount = n;
+        await page.mouse.wheel(0, 4000);
+        await pause(800, 1400);
+      }
+      const more = await byText(page, 'button, a, div[role="button"]', 'もっと見る', { exact: false })
+        || await byText(page, 'button, a, div[role="button"]', 'さらに表示', { exact: false });
+      if (!more) break;
+      await more.scrollIntoViewIfNeeded().catch(() => {});
+      await more.click().catch(() => {});
+      await pause(2000, 3000);
+    }
+    if (waitPriceMs) await waitForPrices(page, linkPattern, waitPriceMs);
+    const before = out.size;
+    add(await collectCards(page, linkPattern));
+
+    // 次のページ（「»」「次へ」「次のページ」、または今のページ番号の次の数字）
+    const next = await page.locator('a[rel="next"]').first().isVisible().catch(() => false) ? page.locator('a[rel="next"]').first()
+      : await byText(page, 'a, button', '»') || await byText(page, 'a, button', '次へ', { exact: false })
+        || await byText(page, 'a, button', '次のページ', { exact: false }) || await byText(page, 'a, button', String(pageNo + 2));
+    if (!next || out.size === before) break; // 次がない、または新しい商品が増えなかった
+    await next.scrollIntoViewIfNeeded().catch(() => {});
+    await next.click().catch(() => {});
+    await pause(2500, 4000);
   }
   return [...out.values()];
 }

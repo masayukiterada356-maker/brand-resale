@@ -9,9 +9,9 @@ const DATA = {
     ['m22222222222', 'LOEWE フラメンコ アナグラム ネイビー ショルダーバッグ 061707', 140000],
     ['m33333333333', 'ティファニー ネックレス オープンハート', 12000],
   ],
-  'fril.jp': [['a1b2c3d4e5f6a7b8c9d0', 'LOEWE フラメンコ アナグラム ネイビー 061707 ショルダー', 139000]],
+  'fril.jp': [['a1b2c3d4e5f6a7b8c9d0', 'LOEWE フラメンコ アナグラム ネイビー 061707 ショルダー', 139000], ['f0e1d2c3b4a5968778695a4b', 'ティファニー ネックレス オープンハート', 11500]],
   'item.fril.jp': [],
-  'paypayfleamarket.yahoo.co.jp': [['z100000001', 'TIFFANY オープンハート ネックレス 750 41cm 3g', 97000]],
+  'paypayfleamarket.yahoo.co.jp': [['z100000001', 'TIFFANY オープンハート ネックレス 750 41cm 3g', 97000], ['z100000002', 'ティファニー ネックレス オープンハート', 11500]],
   'paypayfleamarket-sec.yahoo.co.jp': [],
 };
 const KEY = 'fake-prices';
@@ -27,9 +27,22 @@ if (/\/mypage\/listings|^\/sell$|\/my\/selling|\/my\/item\/selling/.test(P)) {
     ? `<div class="card"><a href="${link[H](id)}"><img alt=""><div>${t}</div></a><div class="price">${price(id, p).toLocaleString()}円</div></div>`
     : `<div class="card"><a href="${link[H](id)}"><div>${t}</div><div>¥${price(id, p).toLocaleString()}</div></a></div>`;
   const first = H === 'jp.mercari.com' ? rows.slice(0, 2) : rows;
-  m.innerHTML = '<h1>出品中</h1><div id="list">' + first.map(card).join('') + '</div>' + (rows.length > first.length ? '<button id="more">もっと見る</button>' : '');
-  const mb = document.getElementById('more');
-  if (mb) mb.onclick = () => { document.getElementById('list').innerHTML = rows.map(card).join(''); mb.remove(); };
+  if (H === 'jp.mercari.com') {
+    m.innerHTML = '<h1>出品中</h1><div id="list">' + first.map(card).join('') + '</div>' + (rows.length > first.length ? '<button id="more">もっと見る</button>' : '');
+    const mb = document.getElementById('more');
+    if (mb) mb.onclick = () => { document.getElementById('list').innerHTML = rows.map(card).join(''); mb.remove(); };
+  } else {
+    // ラクマ・ヤフー：1ページ1件ずつ、「»」で次のページ。ラクマは価格を後から出す
+    let pg = 0;
+    const show = () => {
+      const r = rows.slice(pg, pg + 1);
+      const c = H === 'fril.jp' ? r.map(([id, t]) => `<div class="card"><a href="${link[H](id)}"><div>${t}</div></a><div class="price"></div></div>`).join('') : r.map(card).join('');
+      m.innerHTML = '<h1>出品中</h1>' + c + (pg + 1 < rows.length ? '<a href="#" id="nx">»</a>' : '');
+      if (H === 'fril.jp') setTimeout(() => { document.querySelectorAll('.price').forEach((el, i) => { el.textContent = price(r[i][0], r[i][2]).toLocaleString() + '円'; }); }, 5000);
+      const nx = document.getElementById('nx'); if (nx) nx.onclick = (e) => { e.preventDefault(); pg++; show(); };
+    };
+    show();
+  }
 } else if (/\/sell\/edit\/|\/item\/[^/]+\/edit|\/item\/edit/.test(P)) {
   const id = (/(m\d+|[0-9a-f]{16,}|z\d+)/.exec(P) || [])[1];
   const row = all.find((r) => r[0] === id);
