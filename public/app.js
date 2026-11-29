@@ -602,6 +602,14 @@ async function viewPrices() {
   $view.innerHTML = '<div class="empty">読み込み中…</div>';
   const d = await api('/api/prices');
   const ln = d.last_night || {};
+  // 同じタイトル（ほかのフリマの同じ出品）をまとめる
+  const tkey = (t) => String(t || '').normalize('NFKC').replace(/[\s　【】\[\]()（）・,、.。/／|｜＆&-]/g, '').toLowerCase();
+  const groups = [];
+  for (const u of d.unlinked) {
+    const k = tkey(u.title);
+    const g = groups.find((x) => k.length >= 12 && (x.key.startsWith(k) || k.startsWith(x.key)));
+    if (g) g.list.push(u); else groups.push({ key: k, list: [u] });
+  }
   $view.innerHTML = `
     <div class="card">
       <h2>毎晩の値下げ（100円ずつ・ランダム）</h2>
@@ -614,17 +622,18 @@ async function viewPrices() {
       <p class="note" style="margin:0">損益分岐点より下には下げません。PCが動いていなかった日は、ラクマ・ヤフーフリマは起動した時から取り戻します（ヤフーフリマが先）。メルカリは下の一覧から手で下げてください。</p>
     </div>
     <div id="manual-mercari"></div>
-    ${d.unlinked.length ? `<h2 class="date-h">どの商品の出品ですか？（${d.unlinked.length}件）</h2>
-      ${d.unlinked.map((u) => `
+    ${groups.length ? `<h2 class="date-h">どの商品の出品ですか？（${groups.length}点）</h2>
+      <p class="note">同じタイトルの出品（ほかのフリマ）は、まとめて結び付きます。</p>
+      ${groups.map((g) => `
       <div class="card ai-card">
-        <div class="ai-head"><span class="chip ai">${esc(u.platform)}で出品中</span><span class="yen">${yen(u.price)}</span></div>
-        <div style="font-weight:600">${esc(u.title)}</div>
-        <div class="cands" style="margin-top:8px">${u.candidates.map((c) => `
-          <button class="cand" data-p="${esc(u.platform)}" data-x="${esc(u.external_id)}" data-item="${c.id}">
+        <div class="ai-head"><span>${g.list.map((u) => `<span class="chip ai">${esc(u.platform)} ${u.price ? yen(u.price) : ''}</span>`).join(' ')}</span></div>
+        <div style="font-weight:600">${esc(g.list[0].title)}</div>
+        <div class="cands" style="margin-top:8px">${g.list[0].candidates.map((c) => `
+          <button class="cand" data-p="${esc(g.list[0].platform)}" data-x="${esc(g.list[0].external_id)}" data-item="${c.id}">
             <div class="body"><div class="mgmt">${esc(c.mgmt_no)}</div><div class="brand">${esc(c.brand || '')}</div><div class="nm">${esc(c.name || '')}</div></div>
             <div class="when">仕入 ${yen(c.cost)}</div>
           </button>`).join('') || '<p class="note">近い商品が見つかりません</p>'}</div>
-        <button class="linkbtn" data-ignore-p="${esc(u.platform)}" data-x="${esc(u.external_id)}">在庫の商品ではない（値下げしない）</button>
+        <button class="linkbtn" data-ignore-group="${esc(JSON.stringify(g.list.map((u) => [u.platform, u.external_id])))}">在庫の商品ではない（値下げしない）</button>
       </div>`).join('')}` : ''}
     ${d.floor.length ? `<h2 class="date-h">損益分岐点に届いた商品（これ以上は下げません）</h2>
       <div class="list">${d.floor.map((f) => `
@@ -656,11 +665,13 @@ async function viewPrices() {
   $view.querySelectorAll('[data-item]').forEach((b) => b.addEventListener('click', async () => {
     const mg = b.querySelector('.mgmt').textContent;
     if (!confirm(`この出品を ${mg} に結び付けます。よろしいですか？`)) return;
-    await api('/api/prices/link', { method: 'POST', body: JSON.stringify({ platform: b.dataset.p, external_id: b.dataset.x, item_id: Number(b.dataset.item) }) });
-    toast(`${mg} に結び付けました`); viewPrices();
+    const r = await api('/api/prices/link', { method: 'POST', body: JSON.stringify({ platform: b.dataset.p, external_id: b.dataset.x, item_id: Number(b.dataset.item) }) });
+    toast(`${mg} に結び付けました${r.also ? `（ほかのフリマ ${r.also}件も）` : ''}`); viewPrices();
   }));
-  $view.querySelectorAll('[data-ignore-p]').forEach((b) => b.addEventListener('click', async () => {
-    await api('/api/prices/link', { method: 'POST', body: JSON.stringify({ platform: b.dataset.ignoreP, external_id: b.dataset.x, ignore: true }) });
+  $view.querySelectorAll('[data-ignore-group]').forEach((b) => b.addEventListener('click', async () => {
+    for (const [platform, external_id] of JSON.parse(b.dataset.ignoreGroup)) {
+      await api('/api/prices/link', { method: 'POST', body: JSON.stringify({ platform, external_id, ignore: true }) });
+    }
     viewPrices();
   }));
 }
