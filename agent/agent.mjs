@@ -419,8 +419,9 @@ async function cmdListings(cfg) {
         const listings = await site.listListings(page);
         await ensureLoggedIn(page, site);
         const shot = await screenshot(page, `listings_${key}`);
-        log(`${site.name}：出品中の一覧から ${listings.length}件 読み取りました（画面の記録：${shot}）`);
-        for (const l of listings.slice(0, 3)) log(`    例）${l.external_id}｜${(l.title || '（タイトルなし）').slice(0, 40)}｜${l.price ?? '価格なし'}円`);
+        const nPaused = listings.filter((l) => l.paused).length;
+        log(`${site.name}：出品中の一覧から ${listings.length}件 読み取りました（うち公開停止中 ${nPaused}件・価格が読めない ${listings.filter((l) => !l.price).length}件）（画面の記録：${shot}）`);
+        for (const l of listings.slice(0, 3)) log(`    例）${l.external_id}｜${(l.title || '（タイトルなし）').slice(0, 40)}｜${l.price ?? '価格なし'}円${l.paused ? '｜公開停止中' : ''}`);
         if (listings.length) {
           const r = await app.sendListings(site.PLATFORM, listings, false);
           log(`  → アプリで在庫と結び付き ${r.linked}件・確認待ち ${r.unlinked}件`);

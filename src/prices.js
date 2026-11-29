@@ -37,6 +37,7 @@ async function receiveListings(req, env) {
   const seen = new Set();
   let linked = 0;
   let unlinked = 0;
+  let paused = 0;
   for (const l of b.listings.slice(0, 1000)) {
     const id = String(l.external_id || '').trim();
     if (!id || seen.has(id)) continue;
@@ -58,11 +59,14 @@ async function receiveListings(req, env) {
       else cands = c;
     }
     await env.DB.prepare(`INSERT INTO platform_listings (platform, external_id, item_id, title, price, url, status, candidates_json, last_seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'active', ?, datetime('now'))
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(platform, external_id) DO UPDATE SET item_id = COALESCE(platform_listings.item_id, excluded.item_id),
-          title = excluded.title, price = COALESCE(excluded.price, platform_listings.price), url = excluded.url, status = 'active',
+          title = excluded.title, price = COALESCE(excluded.price, platform_listings.price), url = excluded.url,
+          status = CASE WHEN platform_listings.status = 'ignored' THEN 'ignored' ELSE excluded.status END,
           candidates_json = excluded.candidates_json, last_seen_at = excluded.last_seen_at`)
-      .bind(platform, id, itemId, String(l.title || '').slice(0, 200), price, String(l.url || '').slice(0, 300), cands ? JSON.stringify(cands) : null).run();
+      .bind(platform, id, itemId, String(l.title || '').slice(0, 200), price, String(l.url || '').slice(0, 300),
+        l.paused ? 'paused' : 'active', cands ? JSON.stringify(cands) : null).run();
+    if (l.paused) paused++;
     if (itemId) {
       linked++;
       await env.DB.prepare('INSERT OR IGNORE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(platform, id, itemId).run();
@@ -71,12 +75,14 @@ async function receiveListings(req, env) {
   // 一覧になかったもの＝売れた・止めた・消した
   if (b.complete && seen.size) {
     const ids = [...seen];
-    await env.DB.prepare(`UPDATE platform_listings SET status = 'gone' WHERE platform = ? AND status = 'active'
-        AND external_id NOT IN (${ids.map(() => '?').join(',')})`).bind(platform, ...ids).run();
+    await env.DB.prepare(`UPDATE platform_listings SET status = 'gone' WHERE platform = ? AND status IN ('active', 'paused')
+        AND external_id NOT IN (SELECT value FROM json_each(?))`).bind(platform, JSON.stringify(ids)).run();
   }
   // 売れた商品がまだ出品中なら、止める作業にして返す（PCの止め忘れチェック）
-  const stale = await staleListings(env, platform, [...seen]);
-  return json({ ok: true, received: seen.size, linked, unlinked, stale });
+  // 止め忘れ：公開中のものだけ（公開停止中はもう止まっている）
+  const activeIds = b.listings.filter((l) => !l.paused).map((l) => String(l.external_id || '').trim()).filter(Boolean);
+  const stale = await staleListings(env, platform, activeIds);
+  return json({ ok: true, received: seen.size, linked, unlinked, paused, stale });
 }
 
 // 1日に値下げする件数（フリマごと）

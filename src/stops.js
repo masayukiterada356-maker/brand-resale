@@ -41,8 +41,8 @@ export async function staleListings(env, platform, externalIds) {
   // 売れたフリマの出品（取引中）は止めない。ほかのフリマの出品だけ
   const { results: all } = await env.DB.prepare(`SELECT pl.external_id, pl.url, i.id AS item_id, i.mgmt_no, s.platform AS sold_platform
       FROM platform_listings pl JOIN items i ON i.id = pl.item_id LEFT JOIN sales s ON s.item_id = i.id
-      WHERE pl.platform = ? AND i.status = 'sold' AND pl.external_id IN (${externalIds.map(() => '?').join(',')})`)
-    .bind(platform, ...externalIds).all();
+      WHERE pl.platform = ? AND i.status = 'sold' AND pl.external_id IN (SELECT value FROM json_each(?))`)
+    .bind(platform, JSON.stringify(externalIds)).all();
   const results = all.filter((r) => alias(r.sold_platform || '') !== platform);
   if (results.length) {
     await env.DB.batch(results.map((r) => env.DB.prepare(`INSERT INTO stop_tasks (item_id, platform, external_id, url, source, status)

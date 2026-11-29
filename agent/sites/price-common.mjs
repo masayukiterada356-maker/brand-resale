@@ -50,7 +50,8 @@ export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl }) 
     const lines = r.text.split('\n').map((x) => x.trim()).filter(Boolean);
     const title = lines.find((l) => !/^[¥￥\d,\s円]+$|いいね|コメント|公開停止|販売中|出品中|^\d+$/.test(l) && l.length > 3) || '';
     const prev = out.get(id);
-    const item = { external_id: id, title: title || prev?.title || '', price: yenOf(r.text) ?? prev?.price ?? null, url: toUrl(id) };
+    const paused = /公開停止|出品停止|一時停止中|非公開/.test(r.text) || prev?.paused || false;
+    const item = { external_id: id, title: title || prev?.title || '', price: yenOf(r.text) ?? prev?.price ?? null, url: toUrl(id), paused };
     out.set(id, item);
   }
   return [...out.values()];
