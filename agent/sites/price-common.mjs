@@ -4,7 +4,7 @@
 import { pause, sleep, firstVisible, byText, StepError } from './common.mjs';
 
 const yenOf = (s) => {
-  const m = /[¥￥]\s*([\d,]+)/.exec(s || '') || /([\d,]{3,})\s*円/.exec(s || '');
+  const m = /[¥￥]\s*([\d,]{3,})/.exec(s || '') || /([\d,]{3,})\s*円/.exec(s || '');
   return m ? Number(m[1].replace(/,/g, '')) : null;
 };
 
@@ -12,28 +12,46 @@ const yenOf = (s) => {
 export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl }) {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await pause(2500, 4000);
-  let lastCount = -1;
-  for (let i = 0; i < 40; i++) {
-    const n = await page.locator('a[href]').count();
-    if (n === lastCount) break;
-    lastCount = n;
-    await page.mouse.wheel(0, 4000);
-    await pause(900, 1600);
+  // 下までスクロールし、「もっと見る」があれば押す（なくなるまで・最大20回）
+  for (let round = 0; round < 20; round++) {
+    let lastCount = -1;
+    for (let i = 0; i < 30; i++) {
+      const n = await page.locator('a[href]').count();
+      if (n === lastCount) break;
+      lastCount = n;
+      await page.mouse.wheel(0, 4000);
+      await pause(800, 1400);
+    }
+    const more = await byText(page, 'button, a, div[role="button"]', 'もっと見る', { exact: false })
+      || await byText(page, 'button, a, div[role="button"]', 'さらに表示', { exact: false });
+    if (!more) break;
+    await more.scrollIntoViewIfNeeded().catch(() => {});
+    await more.click().catch(() => {});
+    await pause(2000, 3000);
   }
-  const raw = await page.$$eval('a[href]', (as) => as.map((a) => {
-    // 商品カード：リンクの中、またはリンクを含む少し大きな枠の文字
-    let card = a;
-    for (let k = 0; k < 3 && card.parentElement && card.innerText.length < 8; k++) card = card.parentElement;
-    return { href: a.href, text: (card.innerText || a.getAttribute('aria-label') || '').trim() };
-  }));
+  // 商品カード：リンクから上にたどり、ほかの商品のリンクを含まない一番大きい枠の文字を使う（価格がリンクの外にある画面もあるため）
+  const raw = await page.$$eval('a[href]', (as, src) => {
+    const re = new RegExp(src);
+    return as.filter((a) => re.test(a.href)).map((a) => {
+      let card = a;
+      for (let k = 0; k < 8 && card.parentElement; k++) {
+        const up = card.parentElement;
+        const links = new Set([...up.querySelectorAll('a[href]')].filter((x) => re.test(x.href)).map((x) => x.href.split('?')[0]));
+        if (links.size > 1) break;
+        card = up;
+      }
+      return { href: a.href, text: (card.innerText || a.getAttribute('aria-label') || '').trim() };
+    });
+  }, linkPattern.source);
   const out = new Map();
   for (const r of raw) {
-    if (!linkPattern.test(r.href)) continue;
     const id = idFrom(r.href);
-    if (!id || out.has(id)) continue;
-    const lines = r.text.split('\n').map((s) => s.trim()).filter(Boolean);
-    const title = lines.find((l) => !/[¥￥]|円|いいね|コメント|公開停止|販売中|出品中/.test(l) && l.length > 3) || '';
-    out.set(id, { external_id: id, title, price: yenOf(r.text), url: toUrl(id) });
+    if (!id) continue;
+    const lines = r.text.split('\n').map((x) => x.trim()).filter(Boolean);
+    const title = lines.find((l) => !/^[¥￥\d,\s円]+$|いいね|コメント|公開停止|販売中|出品中|^\d+$/.test(l) && l.length > 3) || '';
+    const prev = out.get(id);
+    const item = { external_id: id, title: title || prev?.title || '', price: yenOf(r.text) ?? prev?.price ?? null, url: toUrl(id) };
+    out.set(id, item);
   }
   return [...out.values()];
 }

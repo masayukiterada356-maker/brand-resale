@@ -106,7 +106,7 @@ async function useFakeSites(ctx) {
   if (!dir) return;
   const map = { 'jp.mercari.com': 'mercari.html', 'fril.jp': 'rakuma.html', 'paypayfleamarket-sec.yahoo.co.jp': 'yahoo.html', 'paypayfleamarket.yahoo.co.jp': 'done.html', 'item.fril.jp': 'price.html' };
   // 値下げの画面（一覧・商品ページ・編集）は price.html
-  const isPricePage = (u) => /\/mypage\/listings|fril\.jp\/sell$|\/my\/selling|\/sell\/edit\/|\/item\/[^/]+\/edit|\/item\/edit|yahoo\.co\.jp\/item\/z\d+/.test(u);
+  const isPricePage = (u) => /\/mypage\/listings|fril\.jp\/sell$|\/my\/selling|\/my\/item\/selling|\/sell\/edit\/|\/item\/[^/]+\/edit|\/item\/edit|yahoo\.co\.jp\/item\/z\d+/.test(u);
   for (const [host, file] of Object.entries(map)) {
     await ctx.route(`https://${host}/**`, async (route) => {
       if (route.request().method() === 'POST') {

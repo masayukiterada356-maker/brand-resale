@@ -89,8 +89,8 @@ export async function createDraft(page, item, p, files, notes) {
 /* ---------- 値下げ ---------- */
 import { scrapeListings, changePrice } from './price-common.mjs';
 export const PLATFORM = 'ヤフーフリマ';
-// 要確認：出品中の一覧のURL
-export const LISTINGS_URL = 'https://paypayfleamarket.yahoo.co.jp/my/selling';
+// 出品中の一覧のURL（MASAさんに確かめてもらったもの）
+export const LISTINGS_URL = 'https://paypayfleamarket.yahoo.co.jp/my/item/selling';
 export function listListings(page) {
   return scrapeListings(page, {
     url: LISTINGS_URL,

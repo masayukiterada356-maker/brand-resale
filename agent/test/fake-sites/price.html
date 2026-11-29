@@ -22,7 +22,14 @@ const link = { 'jp.mercari.com': (id) => `/item/${id}`, 'fril.jp': (id) => `http
 const m = document.getElementById('m');
 const all = Object.values(DATA).flat();
 if (/\/mypage\/listings|^\/sell$|\/my\/selling/.test(P)) {
-  m.innerHTML = '<h1>出品中</h1>' + (DATA[H] || []).filter(([id]) => !stopped.includes(id)).map(([id, t, p]) => `<div class="card"><a href="${link[H](id)}"><div>${t}</div><div>¥${price(id, p).toLocaleString()}</div></a></div>`).join('');
+  const rows = (DATA[H] || []).filter(([id]) => !stopped.includes(id));
+  const card = ([id, t, p]) => H === 'fril.jp'
+    ? `<div class="card"><a href="${link[H](id)}"><img alt=""><div>${t}</div></a><div class="price">${price(id, p).toLocaleString()}円</div></div>`
+    : `<div class="card"><a href="${link[H](id)}"><div>${t}</div><div>¥${price(id, p).toLocaleString()}</div></a></div>`;
+  const first = H === 'jp.mercari.com' ? rows.slice(0, 2) : rows;
+  m.innerHTML = '<h1>出品中</h1><div id="list">' + first.map(card).join('') + '</div>' + (rows.length > first.length ? '<button id="more">もっと見る</button>' : '');
+  const mb = document.getElementById('more');
+  if (mb) mb.onclick = () => { document.getElementById('list').innerHTML = rows.map(card).join(''); mb.remove(); };
 } else if (/\/sell\/edit\/|\/item\/[^/]+\/edit|\/item\/edit/.test(P)) {
   const id = (/(m\d+|[0-9a-f]{16,}|z\d+)/.exec(P) || [])[1];
   const row = all.find((r) => r[0] === id);
