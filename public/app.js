@@ -56,6 +56,8 @@ async function viewItems() {
     <div id="stop-banner"></div>
     <div id="inbox-banner"></div>
     <div id="price-banner"></div>
+    <div id="review-banner"></div>
+    ${listView === 'review' ? '<p class="note">Geminiが作った出品文です。写真・文・価格を確かめて「確認して保存」を押すと、夜中に自宅PCが3つのフリマに下書きを作ります。</p>' : ''}
     <div class="seg" id="views">${Object.entries(VIEWS).map(([k, v]) => `<button data-v="${k}" class="${k === listView ? 'on' : ''}">${v}</button>`).join('')}</div>
     <input class="search" id="q" type="search" placeholder="管理番号・ブランド・商品名で探す" value="${esc(searchText)}">
     <div class="list" id="list"></div>
@@ -84,6 +86,13 @@ async function viewItems() {
     const t = d.done_today || {};
     $b.innerHTML = `<a class="card banner ${d.counts.unlinked || d.errors.length ? 'warn' : ''}" href="#/prices">値下げ（今日）：ラクマ ${t['ラクマ'] || 0}・メルカリ ${t['メルカリ'] || 0}・ヤフー ${t['ヤフーフリマ'] || 0}件${ln.error ? `・失敗 ${ln.error}件` : ''}
       ${d.counts.unlinked ? `／<b>結び付けの確認 ${d.counts.unlinked}件</b>` : ''}${d.counts.floor ? `／下限に到達 ${d.counts.floor}件` : ''}</a>`;
+  }).catch(() => {});
+  api('/api/push/status').then((d) => {
+    const $b = document.getElementById('review-banner');
+    if (!$b || !(d.review || d.drafting)) return;
+    $b.innerHTML = d.review
+      ? `<a class="card banner warn" href="#/review"><b>出品文の確認待ちが ${d.review}件</b> あります${d.drafting ? `（確認済みで下書き待ち ${d.drafting}件）` : ''}</a>`
+      : `<div class="card banner">確認済みで下書き待ちが ${d.drafting}件（夜中に自宅PCが作ります）</div>`;
   }).catch(() => {});
   api('/api/sales/inbox').then((d) => {
     const n = d.events.length;
@@ -925,7 +934,7 @@ function renderListing(it, l, drafts = []) {
         <button class="btn" id="l-ok">${l.ready ? '保存する' : '確認して保存'}</button>
         <button class="btn ghost" id="l-regen">作り直す</button>
       </div>
-      ${l.ready ? '<button class="linkbtn" id="l-unready">未確認に戻す</button>' : '<p class="note">「確認して保存」した商品が、フリマの下書き作成の対象になります。</p>'}
+      ${l.ready ? '<button class="linkbtn" id="l-unready">未確認に戻す</button>' : '<p class="note">「確認して保存」すると、夜中（1時ごろ）に自宅PCが3つのフリマに下書きを作ります。</p>'}
       ${draftsHtml(l, drafts)}
     </div>`;
   $l.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', async () => {
@@ -1341,9 +1350,11 @@ function route() {
   if (h === '#/sold-inbox') return viewSoldInbox();
   if (h === '#/prices') return viewPrices();
   if (h === '#/stops') return viewStops();
+  if (h === '#/review') { listView = 'review'; return viewItems(); }
   const pm = /^#\/photos\/([\w-]+)$/.exec(h);
   if (pm) return viewFolder(pm[1]);
   if (h === '#/photos') return viewPhotos();
+  if (listView === 'review') listView = 'stock';
   return viewItems();
 }
 window.addEventListener('hashchange', () => { route(); refreshBadge(); updateAppBadge(); });

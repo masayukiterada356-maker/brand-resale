@@ -58,8 +58,8 @@ export async function syncDrive(env, { budget = 40 } = {}) {
     if (!prev) {
       newFolders++;
       stmts.push(env.DB.prepare(`INSERT INTO photo_folders
-          (drive_id, date_folder_id, date_label, number, shoot_date, photo_count, first_photo_id, synced_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))`)
+          (drive_id, date_folder_id, date_label, number, shoot_date, photo_count, first_photo_id, synced_at, first_seen_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`)
         .bind(f.id, date.id, date.name, f.name, jstDate(date.createdTime), photos.length, photos[0]?.id || null));
     } else {
       stmts.push(env.DB.prepare(`UPDATE photo_folders SET photo_count = ?, first_photo_id = ?, number = ?, date_label = ?,
@@ -135,7 +135,7 @@ async function getFolder(id, env) {
   });
 }
 
-async function assignFolder(id, req, env) {
+export async function assignFolder(id, req, env) {
   const body = await req.json().catch(() => ({}));
   const folder = await env.DB.prepare('SELECT * FROM photo_folders WHERE drive_id = ?').bind(id).first();
   if (!folder) return fail('見つかりません', 404);
@@ -166,8 +166,8 @@ async function assignFolder(id, req, env) {
       .bind(folder.item_id).run();
   }
   await env.DB.batch([
-    env.DB.prepare("UPDATE photo_folders SET status = 'assigned', item_id = ?, assigned_at = datetime('now') WHERE drive_id = ?")
-      .bind(itemId, id),
+    env.DB.prepare("UPDATE photo_folders SET status = 'assigned', item_id = ?, assigned_at = datetime('now'), auto_assigned = ? WHERE drive_id = ?")
+      .bind(itemId, body.auto ? 1 : 0, id),
     env.DB.prepare('UPDATE photos SET item_id = ? WHERE folder_id = ?').bind(itemId, id),
   ]);
   const first = await env.DB.prepare('SELECT drive_id FROM photos WHERE folder_id = ? ORDER BY position LIMIT 1').bind(id).first();

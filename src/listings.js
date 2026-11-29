@@ -34,7 +34,7 @@ async function getListing(itemId, env) {
   return json({ listing: l, drafts });
 }
 
-async function generate(itemId, env) {
+export async function generate(itemId, env) {
   const item = await env.DB.prepare('SELECT * FROM items WHERE id = ?').bind(itemId).first();
   if (!item) return fail('商品が見つかりません', 404);
   item.details = JSON.parse(item.details_json || '{}');
@@ -86,16 +86,17 @@ async function save(itemId, req, env) {
 }
 
 /* ---------- 写真の自動振り分け ---------- */
-async function suggest(folderId, env) {
+// Geminiに、写真フォルダがどの商品か聞く（画面のボタンと、自動の両方で使う）
+export async function suggestFolder(folderId, env) {
   const folder = await env.DB.prepare('SELECT * FROM photo_folders WHERE drive_id = ?').bind(folderId).first();
-  if (!folder) return fail('見つかりません', 404);
-  const { results: candidates } = await env.DB.prepare(`SELECT i.id, i.mgmt_no, i.brand, i.category, i.name, i.model, i.notes, i.accessories
+  if (!folder) throw new Error('見つかりません');
+  const { results: candidates } = await env.DB.prepare(`SELECT i.id, i.mgmt_no, i.brand, i.category, i.name, i.model, i.notes, i.accessories, i.status
       FROM items i
       WHERE (i.status IN ('in_stock', 'listed') OR (i.status = 'sold' AND i.sold_date >= ?))
         AND i.purchase_date <= ?
         AND NOT EXISTS (SELECT 1 FROM photo_folders f WHERE f.item_id = i.id)
       ORDER BY CASE i.status WHEN 'in_stock' THEN 0 ELSE 1 END, i.purchase_date DESC LIMIT 80`).bind(folder.shoot_date, folder.shoot_date).all();
-  if (!candidates.length) return fail('写真のない在庫がありません');
+  if (!candidates.length) throw new Error('写真のない在庫がありません');
 
   const { results: photos } = await env.DB
     .prepare('SELECT drive_id FROM photos WHERE folder_id = ? ORDER BY position LIMIT 3').bind(folderId).all();
@@ -105,12 +106,19 @@ async function suggest(folderId, env) {
     try { images.push(await imagePart(() => drive.image(p.drive_id, 640))); } catch { /* 飛ばす */ }
   }
 
-  let ai;
-  try { ai = await matchFolder(env, candidates, images); } catch (e) { return fail(e.message, 502); }
+  const ai = await matchFolder(env, candidates, images);
   const hit = candidates.find((c) => c.mgmt_no === ai.mgmt_no) || null;
+  const confidence = hit ? Number(ai.confidence) || 0 : 0;
   await env.DB.prepare('UPDATE photo_folders SET ai_item_id = ?, ai_confidence = ?, ai_reason = ? WHERE drive_id = ?')
-    .bind(hit?.id ?? null, hit ? Number(ai.confidence) || 0 : 0, ai.reason || '', folderId).run();
-  return json({ item_id: hit?.id ?? null, mgmt_no: hit?.mgmt_no ?? null, confidence: ai.confidence, reason: ai.reason });
+    .bind(hit?.id ?? null, confidence, ai.reason || '', folderId).run();
+  return { hit, confidence, reason: ai.reason || '' };
+}
+
+async function suggest(folderId, env) {
+  try {
+    const { hit, confidence, reason } = await suggestFolder(folderId, env);
+    return json({ item_id: hit?.id ?? null, mgmt_no: hit?.mgmt_no ?? null, confidence, reason });
+  } catch (e) { return fail(e.message, 502); }
 }
 
 export async function handleListings(req, env, url) {

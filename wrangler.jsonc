@@ -32,5 +32,6 @@
     "VAPID_PUBLIC": "BLknDdQvA-V9FQeksLnybyemyIPEJKrD-4dTJVnja0zTvsFzdf9fOjmLqNPyzHx7rfXAY_XbHv75jw2PLAEtU2w"
   },
   // 15分ごとに、Gmail（売れた通知）とドライブ（写真）を確認
-  "triggers": { "crons": ["*/15 * * * *"] }
+  // その間の時刻に、届いた写真の割り当てと出品文づくり（Gemini）
+  "triggers": { "crons": ["*/15 * * * *", "7,22,37,52 * * * *"] }
 }

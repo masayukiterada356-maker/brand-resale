@@ -13,7 +13,7 @@ self.addEventListener('push', (event) => {
       if (s.count > 0) await self.navigator.setAppBadge(s.count); else await self.navigator.clearAppBadge();
     } catch { /* 数字に対応していない端末 */ }
     await self.registration.showNotification(s.title, {
-      body: s.body, icon: '/icon-180.png', badge: '/icon-180.png', tag: 'sold', renotify: true, data: { url: '/#/stops' },
+      body: s.body, icon: '/icon-180.png', badge: '/icon-180.png', tag: 'sold', renotify: true, data: { url: s.url || '/' },
     });
   })());
 });

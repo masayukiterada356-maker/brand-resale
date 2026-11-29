@@ -1,5 +1,6 @@
 // Cloudflare Worker：/api/* はここで処理し、それ以外は public/ の画面を返す
 
+import { autoWork } from './auto.js';
 import { buildPreview } from './import.js';
 import { handlePhotos, syncDrive, saveThumb, getThumb } from './photos.js';
 import { handleListings } from './listings.js';
@@ -125,6 +126,7 @@ async function listItems(url, env) {
   else if (view === 'unlisted') where.push("i.status = 'in_stock'");
   else if (view === 'listed') where.push("i.status = 'listed'");
   else if (view === 'sold') where.push("i.status = 'sold'");
+  else if (view === 'review') where.push("i.status = 'in_stock' AND EXISTS (SELECT 1 FROM listings l WHERE l.item_id = i.id AND l.ready = 0)");
   if (q) {
     where.push('(i.mgmt_no LIKE ? OR i.brand LIKE ? OR i.name LIKE ? OR i.category LIKE ? OR i.model LIKE ? OR i.channel LIKE ?)');
     const like = `%${q}%`;
@@ -271,6 +273,10 @@ export default {
   // 1時間ごとにドライブを確認して、新しい写真フォルダを取り込む
   async scheduled(event, env, ctx) {
     env = await withConfig(env);
+    if (event.cron === '7,22,37,52 * * * *') {
+      ctx.waitUntil(autoWork(env).then((r) => console.log('自動', JSON.stringify(r))).catch((e) => console.error('自動の作業に失敗', e.message)));
+      return;
+    }
     // 1回の実行で外へ問い合わせられる数に上限（50回）があるので、ドライブとGmailで分け合う
     ctx.waitUntil(syncDrive(env, { budget: 28 }).catch((e) => console.error('写真の取り込みに失敗', e.message)));
     ctx.waitUntil(checkGmail(env, { max: 10 }).catch((e) => console.error('Gmailの確認に失敗', e.message)));
