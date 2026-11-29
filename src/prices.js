@@ -41,7 +41,9 @@ async function receiveListings(req, env) {
     const id = String(l.external_id || '').trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const price = Number.isFinite(Number(l.price)) ? Math.round(Number(l.price)) : null;
+    // 価格が読めなかった時は「空」（0円として扱わない）
+    const price = l.price === null || l.price === undefined || l.price === '' || !Number.isFinite(Number(l.price)) || Number(l.price) <= 0
+      ? null : Math.round(Number(l.price));
     const cur = await env.DB.prepare('SELECT item_id FROM platform_listings WHERE platform = ? AND external_id = ?').bind(platform, id).first();
     let itemId = cur?.item_id ?? null;
     let cands = null;
@@ -58,7 +60,7 @@ async function receiveListings(req, env) {
     await env.DB.prepare(`INSERT INTO platform_listings (platform, external_id, item_id, title, price, url, status, candidates_json, last_seen_at)
         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, datetime('now'))
         ON CONFLICT(platform, external_id) DO UPDATE SET item_id = COALESCE(platform_listings.item_id, excluded.item_id),
-          title = excluded.title, price = excluded.price, url = excluded.url, status = 'active',
+          title = excluded.title, price = COALESCE(excluded.price, platform_listings.price), url = excluded.url, status = 'active',
           candidates_json = excluded.candidates_json, last_seen_at = excluded.last_seen_at`)
       .bind(platform, id, itemId, String(l.title || '').slice(0, 200), price, String(l.url || '').slice(0, 300), cands ? JSON.stringify(cands) : null).run();
     if (itemId) {
