@@ -21,7 +21,7 @@ const price = (id, d) => prices[id] ?? d;
 const link = { 'jp.mercari.com': (id) => `/item/${id}`, 'fril.jp': (id) => `https://item.fril.jp/${id}`, 'paypayfleamarket.yahoo.co.jp': (id) => `/item/${id}` };
 const m = document.getElementById('m');
 const all = Object.values(DATA).flat();
-if (/\/mypage\/listings|^\/sell$|\/my\/selling/.test(P)) {
+if (/\/mypage\/listings|^\/sell$|\/my\/selling|\/my\/item\/selling/.test(P)) {
   const rows = (DATA[H] || []).filter(([id]) => !stopped.includes(id));
   const card = ([id, t, p]) => H === 'fril.jp'
     ? `<div class="card"><a href="${link[H](id)}"><img alt=""><div>${t}</div></a><div class="price">${price(id, p).toLocaleString()}円</div></div>`
