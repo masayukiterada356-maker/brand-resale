@@ -122,6 +122,15 @@ export async function changePrice(page, { editUrl, openEdit, priceSelectors, sav
   // 確認の画面が出るフリマもある
   const ok = await byText(page, 'button', 'OK') || await byText(page, 'button', '変更する');
   if (ok && (await ok.isVisible().catch(() => false))) { await ok.click().catch(() => {}); await sleep(2500); }
+  // 確かめる時：編集画面を開き直して、新しい価格が保存されたかを見る
+  if (item.verify) {
+    if (editUrl) await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
+    else await openEdit(page, item);
+    await pause(2500, 3500);
+    const again = await firstVisible(page, priceSelectors, 10000);
+    const saved = again ? Number((await again.inputValue()).replace(/[^\d]/g, '')) : null;
+    if (saved !== item.new_price) throw new StepError('確認', `保存されていません（開き直した画面の価格：${saved ?? '読めない'}円）`);
+  }
   return { status: 'done' };
 }
 

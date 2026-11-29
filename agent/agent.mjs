@@ -441,6 +441,47 @@ async function cmdListings(cfg) {
   log('読むだけの確認が終わりました（価格や出品は何も変えていません）');
 }
 
+// 本物の画面で1件だけ試す：npm run price-test（全部）/ npm run price-test -- rakuma
+// 時間帯・一時停止の札に関係なく、指定したフリマで1件だけ100円下げ、編集画面を開き直して確かめる
+async function cmdPriceTest(cfg) {
+  const release = await takeLock();
+  if (!release) { log('ほかの作業が動いているので、あとで試してください'); return; }
+  const want = (process.argv[3] || 'mercari,rakuma,yahoo').split(',').map((x) => x.trim());
+  const app = new App(cfg);
+  const ctx = await openBrowser(cfg);
+  const page = ctx.pages()[0] || await ctx.newPage();
+  try {
+    for (const key of want) {
+      const site = SITES[key];
+      if (!site?.dropPrice) continue;
+      const plan = await app.pricePlan(1, site.PLATFORM);
+      const item = plan.items[0];
+      if (!item) { log(`${site.name}：試せる出品がありません（今日はもう下げた・下限に到達など）`); continue; }
+      item.verify = true;
+      log(`${site.name}：${item.mgmt_no}（${item.external_id}）を試します。今 ${item.current_price ?? '（編集画面で読む）'}円・損益分岐点 ${item.floor}円`);
+      try {
+        const r = await site.dropPrice(page, item);
+        const shot = await screenshot(page, `pricetest_${key}`);
+        if (r.status === 'done') {
+          log(`  ✓ ${item.current_price} → ${item.new_price}円に下げて、保存されたことを確かめました（画面の記録：${shot}）`);
+          await app.priceResult({ platform: item.platform, external_id: item.external_id, status: 'done', old_price: item.current_price, new_price: item.new_price, message: '1件だけの確認' });
+        } else {
+          log(`  − 下げませんでした（${r.status === 'floor' ? '損益分岐点' : '画面の価格が記録と違う'}：今 ${r.seen_price}円）`);
+          await app.priceResult({ platform: item.platform, external_id: item.external_id, status: r.status, seen_price: r.seen_price, old_price: r.seen_price, message: '1件だけの確認' });
+        }
+      } catch (e) {
+        const shot = await screenshot(page, `pricetest_${key}`);
+        log(`  ✗ 失敗：${e.message}（画面の記録：${shot}）`);
+        await app.priceResult({ platform: item.platform, external_id: item.external_id, status: 'error', old_price: item.current_price, message: `1件だけの確認：${e.message}` }).catch(() => {});
+      }
+      await sleep(4000);
+    }
+  } finally {
+    await ctx.close();
+    await release();
+  }
+}
+
 async function ensureLoggedIn(page, site) {
   if (/login|signin|accounts\.rakuten|login\.yahoo/.test(page.url())) {
     throw new LoginError(`${site.name}のログインが切れています。「npm run login」でログインし直してください`);
@@ -461,6 +502,7 @@ try {
   else if (cmd === 'price') await cmdPrice(cfg);
   else if (cmd === 'check-stops') await cmdCheckStops(cfg);
   else if (cmd === 'listings') await cmdListings(cfg);
+  else if (cmd === 'price-test') await cmdPriceTest(cfg);
   else await cmdRun(cfg);
 } catch (e) {
   log('止まりました：', e.message);

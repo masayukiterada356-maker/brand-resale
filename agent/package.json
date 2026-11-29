@@ -13,6 +13,7 @@
     "check-stops": "node agent.mjs check-stops",
     "check": "node agent.mjs check",
     "listings": "node agent.mjs listings",
+    "price-test": "node agent.mjs price-test",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
