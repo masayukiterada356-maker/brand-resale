@@ -27,5 +27,17 @@ for (const rel of await walk('public')) {
   const buf = await readFile(join('public', rel));
   files[rel] = { type: TYPES[extname(rel)], b64: buf.toString('base64') };
 }
+// 自宅PCのプログラム（agent/）も入れておく（合言葉を知っているPCだけが /api/agent/files から取れる。画面からは見えない）
+const AGENT_FILES = ['agent.mjs', 'package.json', 'run.bat', 'run-price.bat', 'run-startup.bat', 'setup.ps1', 'README.md',
+  'config.example.json', 'update.ps1'];
+for (const f of AGENT_FILES) {
+  try { files[`/__agent/${f}`] = { type: 'application/octet-stream', b64: (await readFile(join('agent', f))).toString('base64') }; } catch { /* ない */ }
+}
+for (const dir of ['lib', 'sites']) {
+  for (const f of await readdir(join('agent', dir))) {
+    if (f.endsWith('.mjs')) files[`/__agent/${dir}/${f}`] = { type: 'application/octet-stream', b64: (await readFile(join('agent', dir, f))).toString('base64') };
+  }
+}
+
 await writeFile('src/static-files.js',
   `// 自動で作ったファイル（scripts/copy-shared.mjs）。直接書き換えない\nexport default ${JSON.stringify(files)};\n`);

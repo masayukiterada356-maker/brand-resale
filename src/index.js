@@ -194,6 +194,7 @@ async function getItem(id, env) {
 // 画面のファイル（public/ の中身。Workerの中に入れてある）
 const decoded = new Map();
 function serveStatic(pathname) {
+  if (pathname.startsWith('/__agent/')) return new Response('見つかりません', { status: 404 });
   const path = pathname === '/' ? '/index.html' : pathname;
   const f = STATIC[path] || (!/\.[a-z]+$/.test(path) ? STATIC['/index.html'] : null);
   if (!f) return new Response('見つかりません', { status: 404 });

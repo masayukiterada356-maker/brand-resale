@@ -4,6 +4,7 @@
 import { PRICE_OFFSET, SHIPPING } from './listing-config.js';
 import { handlePriceAgent } from './prices.js';
 import { handleStopAgent } from './stops.js';
+import STATIC from './static-files.js';
 
 const PLATFORMS = ['mercari', 'rakuma', 'yahoo'];
 const MAX_PHOTOS = { mercari: 20, rakuma: 20, yahoo: 10 };
@@ -96,6 +97,16 @@ export async function handleAgent(req, env, url) {
   if (req.method === 'GET' && url.pathname === '/api/agent/queue') return queue(url, env);
   if (req.method === 'POST' && url.pathname === '/api/agent/result') return result(req, env);
   if (req.method === 'GET' && url.pathname === '/api/agent/ping') return json({ ok: true });
+  // PCのプログラムを最新にする：ファイルの一覧と中身
+  if (req.method === 'GET' && url.pathname === '/api/agent/files') {
+    return json({ files: Object.keys(STATIC).filter((k) => k.startsWith('/__agent/')).map((k) => k.slice('/__agent/'.length)) });
+  }
+  const fm = /^\/api\/agent\/files\/(.+)$/.exec(url.pathname);
+  if (req.method === 'GET' && fm) {
+    const f = STATIC[`/__agent/${decodeURIComponent(fm[1])}`];
+    if (!f) return fail('見つかりません', 404);
+    return new Response(Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0)), { headers: { 'content-type': 'application/octet-stream' } });
+  }
   const pr = await handlePriceAgent(req, env, url);
   if (pr) return pr;
   const sp = await handleStopAgent(req, env, url);

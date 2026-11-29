@@ -6,6 +6,7 @@
   "description": "自宅PCのChromeで、メルカリ・ラクマ・ヤフーフリマに写真付きの下書きを作る",
   "scripts": {
     "login": "node agent.mjs login",
+    "update": "powershell -ExecutionPolicy Bypass -File update.ps1",
     "run": "node agent.mjs run",
     "price": "node agent.mjs price",
     "price-now": "node agent.mjs price --now rakuma,yahoo",
