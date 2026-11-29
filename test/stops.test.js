@@ -32,3 +32,11 @@ test('売れた時：売れたフリマ以外の2つに止める作業を作る'
   const inserts = db.calls.filter((c) => /INSERT INTO stop_tasks/.test(c));
   assert.equal(inserts.length, 2);
 });
+
+import { sameTitle } from '../src/prices.js';
+test('出品タイトルの比べ方：ヤフーフリマの後ろのブランド名は気にしない', () => {
+  assert.ok(sameTitle('【美品】セリーヌ ロゴ ジャガード ショルダーストラップ ベージュ ゴールド金具', '【美品】セリーヌ ロゴ ジャガード ショルダーストラップ ベージュ ゴールド金具 CELINE'));
+  assert.ok(sameTitle('【良品】ロエベ アナグラム 三つ折り財布 コンパクト ライトグリーン 箱付', '【良品】ロエベ アナグラム 三つ折り財布 コンパクト ライトグリーン 箱付 LO'));
+  assert.ok(!sameTitle('【良品】ティファニー オープンハート ネックレス SV925 2.7g 箱', '【良品】ティファニー トリプル オープンハート ネックレス SV925 シルバー'));
+  assert.ok(!sameTitle('短い', '短い'));
+});

@@ -331,7 +331,10 @@ async function cmdPrice(cfg) {
       const p = await browser();
       try {
         const r = await site.dropPrice(p, item);
-        if (r.status === 'changed') {
+        if (r.status === 'floor') {
+          log(`  ${item.mgmt_no} ${item.platform}：今 ${r.seen_price}円。100円下げると損益分岐点（${item.floor}円）を下回るので下げません`);
+          await app.priceResult({ platform: item.platform, external_id: item.external_id, status: 'floor', seen_price: r.seen_price, old_price: r.seen_price, message: '損益分岐点' });
+        } else if (r.status === 'changed') {
           log(`  ${item.mgmt_no} ${item.platform}：画面の価格（${r.seen_price}円）が記録と違うので、今日は下げません`);
           await app.priceResult({ platform: item.platform, external_id: item.external_id, status: 'changed', seen_price: r.seen_price, old_price: item.current_price, message: '画面の価格が記録と違う' });
         } else {

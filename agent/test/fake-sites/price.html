@@ -38,7 +38,7 @@ if (/\/mypage\/listings|^\/sell$|\/my\/selling|\/my\/item\/selling/.test(P)) {
       const r = rows.slice(pg, pg + 1);
       const c = H === 'fril.jp' ? r.map(([id, t]) => `<div class="card"><a href="${link[H](id)}"><div>${t}</div></a><div class="price"></div></div>`).join('') : r.map(card).join('');
       m.innerHTML = '<h1>出品中</h1>' + c + (pg + 1 < rows.length ? '<a href="#" id="nx">»</a>' : '');
-      if (H === 'fril.jp') setTimeout(() => { document.querySelectorAll('.price').forEach((el, i) => { el.textContent = price(r[i][0], r[i][2]).toLocaleString() + '円'; }); }, 5000);
+      if (false && H === 'fril.jp') setTimeout(() => { document.querySelectorAll('.price').forEach((el, i) => { el.textContent = price(r[i][0], r[i][2]).toLocaleString() + '円'; }); }, 5000);
       const nx = document.getElementById('nx'); if (nx) nx.onclick = (e) => { e.preventDefault(); pg++; show(); };
     };
     show();

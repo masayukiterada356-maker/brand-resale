@@ -17,6 +17,42 @@ const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)
 const AUTO_LINK_SCORE = 8;   // この点数以上で、2番目と差があれば自動で結び付ける
 const AUTO_LINK_GAP = 4;
 
+// 出品タイトルの比べ方：記号・空白・全角半角の違いを無視。ヤフーフリマは後ろにブランド名を足すことがあるので、前方の一致で見る
+export const titleKey = (t) => String(t || '').normalize('NFKC').replace(/[\s　【】\[\]()（）・,、.。/／|｜＆&-]/g, '').toLowerCase();
+export function sameTitle(a, b) {
+  const x = titleKey(a);
+  const y = titleKey(b);
+  if (x.length < 12 || y.length < 12) return false;
+  return x === y || x.startsWith(y) || y.startsWith(x);
+}
+
+// ほかのフリマで結び付いている、同じタイトルの出品から商品を探す（1つに決まる時だけ）
+async function itemFromOtherPlatforms(env, platform, title) {
+  const { results } = await env.DB.prepare(`SELECT title, item_id FROM platform_listings
+      WHERE platform != ? AND item_id IS NOT NULL AND status IN ('active', 'paused')`).bind(platform).all();
+  const ids = new Set(results.filter((r) => sameTitle(r.title, title)).map((r) => r.item_id));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+// 結び付けたら、同じタイトルのほかのフリマの「確認待ち」も同じ商品に結び付ける
+async function propagateLink(env, platform, title, itemId) {
+  const { results } = await env.DB.prepare(`SELECT platform, external_id, title FROM platform_listings
+      WHERE item_id IS NULL AND status IN ('active', 'paused') AND platform != ?`).bind(platform).all();
+  // 同じタイトルの商品が複数ある時（同じネックレスを2点など）は、間違えないように自動では結び付けない
+  const { results: linkedSame } = await env.DB.prepare(`SELECT DISTINCT item_id, title FROM platform_listings
+      WHERE item_id IS NOT NULL AND item_id != ? AND status IN ('active', 'paused')`).bind(itemId).all();
+  if (linkedSame.some((r) => sameTitle(r.title, title))) return 0;
+  const per = {};
+  for (const r of results.filter((x) => sameTitle(x.title, title))) (per[r.platform] ||= []).push(r);
+  const hits = Object.values(per).filter((list) => list.length === 1).flat();
+  if (!hits.length) return 0;
+  await env.DB.batch(hits.flatMap((h) => [
+    env.DB.prepare('UPDATE platform_listings SET item_id = ?, candidates_json = NULL WHERE platform = ? AND external_id = ?').bind(itemId, h.platform, h.external_id),
+    env.DB.prepare('INSERT OR IGNORE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(h.platform, h.external_id, itemId),
+  ]));
+  return hits.length;
+}
+
 async function candidatesFor(env, platform, title, price) {
   const { results } = await env.DB.prepare(`SELECT i.id, i.brand, i.name, i.category, i.model, i.channel, i.start_price,
         l.title AS listing_title
@@ -53,6 +89,7 @@ async function receiveListings(req, env) {
       const known = await env.DB.prepare('SELECT item_id FROM platform_items WHERE platform = ? AND external_id = ?').bind(platform, id).first();
       if (known) itemId = known.item_id;
     }
+    if (!itemId) itemId = await itemFromOtherPlatforms(env, platform, l.title);
     if (!itemId) {
       const c = await candidatesFor(env, platform, l.title, price);
       if (c[0] && (c[0].exact || (c[0].score >= AUTO_LINK_SCORE && c[0].score - (c[1]?.score ?? 0) >= AUTO_LINK_GAP))) itemId = c[0].id;
@@ -70,6 +107,7 @@ async function receiveListings(req, env) {
     if (itemId) {
       linked++;
       await env.DB.prepare('INSERT OR IGNORE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(platform, id, itemId).run();
+      await propagateLink(env, platform, l.title, itemId);
     } else unlinked++;
   }
   // 一覧になかったもの＝売れた・止めた・消した
@@ -102,16 +140,17 @@ export async function buildPlan(env, limit = 80, platform = null) {
   const { results } = await env.DB.prepare(`SELECT pl.platform, pl.external_id, pl.price, pl.url, pl.last_drop_at, pl.item_id,
         i.cost, i.category, i.name, i.ship_type, i.mgmt_no, l.title AS listing_title
       FROM platform_listings pl JOIN items i ON i.id = pl.item_id LEFT JOIN listings l ON l.item_id = i.id
-      WHERE pl.status = 'active' AND i.status != 'sold' AND pl.price IS NOT NULL
+      WHERE pl.status = 'active' AND i.status != 'sold'
         AND (? IS NULL OR pl.platform = ?)
         AND (pl.last_drop_at IS NULL OR pl.last_drop_at < ?)`).bind(platform, platform, day).all();
   const plan = [];
   const floorHits = [];
   for (const r of results) {
     const floor = breakEven(r).platforms[r.platform]?.price ?? 0;
-    const next = r.price - STEP;
-    if (next < floor) { floorHits.push(r); continue; }
-    plan.push({ platform: r.platform, external_id: r.external_id, url: r.url, mgmt_no: r.mgmt_no, current_price: r.price, new_price: next, floor, last_drop_at: r.last_drop_at });
+    // 一覧で価格が読めないフリマ（ラクマ）は、編集画面で今の価格を読んでから決める（current_price が空）
+    const next = r.price == null ? null : r.price - STEP;
+    if (next != null && next < floor) { floorHits.push(r); continue; }
+    plan.push({ platform: r.platform, external_id: r.external_id, url: r.url, mgmt_no: r.mgmt_no, current_price: r.price, new_price: next, floor, step: STEP, last_drop_at: r.last_drop_at });
   }
   if (floorHits.length) {
     await env.DB.batch(floorHits.map((r) => env.DB.prepare(`UPDATE platform_listings SET floor_hit_at = COALESCE(floor_hit_at, ?)
@@ -136,12 +175,16 @@ async function receiveResult(req, env) {
   if (!b || !PLATFORMS.includes(b.platform) || !b.external_id) return fail('内容が正しくありません');
   const row = await env.DB.prepare('SELECT item_id, price FROM platform_listings WHERE platform = ? AND external_id = ?').bind(b.platform, b.external_id).first();
   if (!row) return fail('出品が見つかりません', 404);
-  const status = ['done', 'error', 'changed'].includes(b.status) ? b.status : 'error';
+  const status = ['done', 'error', 'changed', 'floor'].includes(b.status) ? b.status : 'error';
   const stmts = [env.DB.prepare(`INSERT INTO price_drops (platform, external_id, item_id, old_price, new_price, status, message)
       VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(b.platform, b.external_id, row.item_id, b.old_price ?? row.price, b.new_price ?? null, status, String(b.message || '').slice(0, 300))];
   if (status === 'done') {
     stmts.push(env.DB.prepare('UPDATE platform_listings SET price = ?, last_drop_at = ? WHERE platform = ? AND external_id = ?')
       .bind(Math.round(b.new_price), today(), b.platform, b.external_id));
+  } else if (status === 'floor' && Number.isFinite(Number(b.seen_price))) {
+    // 編集画面で読んだ価格から100円下げると損益分岐点を下回る → 下げずに記録だけ
+    stmts.push(env.DB.prepare('UPDATE platform_listings SET price = ?, floor_hit_at = COALESCE(floor_hit_at, ?) WHERE platform = ? AND external_id = ?')
+      .bind(Math.round(Number(b.seen_price)), today(), b.platform, b.external_id));
   } else if (status === 'changed' && Number.isFinite(Number(b.seen_price))) {
     // 画面の価格がアプリの記録と違った（手で変えたなど）→ 画面の価格を覚え直す。今夜は下げない
     stmts.push(env.DB.prepare('UPDATE platform_listings SET price = ?, last_drop_at = ? WHERE platform = ? AND external_id = ?')
@@ -209,7 +252,9 @@ async function link(req, env) {
     env.DB.prepare('UPDATE platform_listings SET item_id = ?, candidates_json = NULL WHERE platform = ? AND external_id = ?').bind(itemId, b.platform, b.external_id),
     env.DB.prepare('INSERT OR IGNORE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(b.platform, b.external_id, itemId),
   ]);
-  return json({ ok: true });
+  const row = await env.DB.prepare('SELECT title FROM platform_listings WHERE platform = ? AND external_id = ?').bind(b.platform, b.external_id).first();
+  const also = row ? await propagateLink(env, b.platform, row.title, itemId) : 0;
+  return json({ ok: true, also });
 }
 
 // 手動の値下げ（PCが動いていなかった日のメルカリ）：今日の残りの一覧と、「下げた」の記録

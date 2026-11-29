@@ -95,7 +95,13 @@ export async function changePrice(page, { editUrl, openEdit, priceSelectors, sav
   const input = await firstVisible(page, priceSelectors, 10000);
   if (!input) throw new StepError('価格', '編集画面に価格の欄が見つかりません');
   const now = Number((await input.inputValue()).replace(/[^\d]/g, ''));
-  if (now !== item.current_price) return { status: 'changed', seen_price: now };
+  if (item.current_price == null) {
+    // 一覧で価格が読めないフリマ：編集画面の価格から100円下げる。損益分岐点を下回るなら下げない
+    if (!now) throw new StepError('価格', '編集画面の価格が読めません');
+    item.current_price = now;
+    item.new_price = now - (item.step || 100);
+    if (item.new_price < item.floor) return { status: 'floor', seen_price: now };
+  } else if (now !== item.current_price) return { status: 'changed', seen_price: now };
 
   await input.scrollIntoViewIfNeeded();
   await input.click();
