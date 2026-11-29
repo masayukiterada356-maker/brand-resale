@@ -633,6 +633,8 @@ async function viewPrices() {
             <div class="body"><div class="mgmt">${esc(c.mgmt_no)}</div><div class="brand">${esc(c.brand || '')}</div><div class="nm">${esc(c.name || '')}</div></div>
             <div class="when">仕入 ${yen(c.cost)}</div>
           </button>`).join('') || '<p class="note">近い商品が見つかりません</p>'}</div>
+        <div class="mg-link"><input type="text" placeholder="候補にない時：管理番号を入力" autocapitalize="characters" autocomplete="off" class="num">
+          <button class="chip-btn" data-mg-p="${esc(g.list[0].platform)}" data-x="${esc(g.list[0].external_id)}">結び付け</button></div>
         <button class="linkbtn" data-ignore-group="${esc(JSON.stringify(g.list.map((u) => [u.platform, u.external_id])))}">在庫の商品ではない（値下げしない）</button>
       </div>`).join('')}` : ''}
     ${d.floor.length ? `<h2 class="date-h">損益分岐点に届いた商品（これ以上は下げません）</h2>
@@ -667,6 +669,14 @@ async function viewPrices() {
     if (!confirm(`この出品を ${mg} に結び付けます。よろしいですか？`)) return;
     const r = await api('/api/prices/link', { method: 'POST', body: JSON.stringify({ platform: b.dataset.p, external_id: b.dataset.x, item_id: Number(b.dataset.item) }) });
     toast(`${mg} に結び付けました${r.also ? `（ほかのフリマ ${r.also}件も）` : ''}`); viewPrices();
+  }));
+  $view.querySelectorAll('[data-mg-p]').forEach((b) => b.addEventListener('click', async () => {
+    const mg = b.previousElementSibling.value.trim();
+    if (!mg) { toast('管理番号を入れてください'); return; }
+    try {
+      const r = await api('/api/prices/link', { method: 'POST', body: JSON.stringify({ platform: b.dataset.mgP, external_id: b.dataset.x, mgmt_no: mg }) });
+      toast(`${r.mgmt_no} に結び付けました${r.also ? `（ほかのフリマ ${r.also}件も）` : ''}`); viewPrices();
+    } catch (e) { toast(e.message); }
   }));
   $view.querySelectorAll('[data-ignore-group]').forEach((b) => b.addEventListener('click', async () => {
     for (const [platform, external_id] of JSON.parse(b.dataset.ignoreGroup)) {

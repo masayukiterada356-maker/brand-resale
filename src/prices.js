@@ -246,15 +246,24 @@ async function link(req, env) {
     await env.DB.prepare("UPDATE platform_listings SET status = 'ignored' WHERE platform = ? AND external_id = ?").bind(b.platform, b.external_id).run();
     return json({ ok: true });
   }
-  const itemId = Number(b.item_id);
-  if (!itemId) return fail('商品を選んでください');
+  let itemId = Number(b.item_id);
+  // 管理番号で指定された時（候補にない商品）
+  if (!itemId && b.mgmt_no) {
+    const mg = String(b.mgmt_no).normalize('NFKC').trim().toUpperCase();
+    const it = await env.DB.prepare('SELECT id, status FROM items WHERE UPPER(mgmt_no) = ?').bind(mg).first();
+    if (!it) return fail(`管理番号「${mg}」の商品が見つかりません`);
+    if (it.status === 'sold') return fail(`「${mg}」はもう「売れた」になっています`);
+    itemId = it.id;
+  }
+  if (!itemId) return fail('商品を選ぶか、管理番号を入れてください');
   await env.DB.batch([
     env.DB.prepare('UPDATE platform_listings SET item_id = ?, candidates_json = NULL WHERE platform = ? AND external_id = ?').bind(itemId, b.platform, b.external_id),
     env.DB.prepare('INSERT OR IGNORE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(b.platform, b.external_id, itemId),
   ]);
   const row = await env.DB.prepare('SELECT title FROM platform_listings WHERE platform = ? AND external_id = ?').bind(b.platform, b.external_id).first();
   const also = row ? await propagateLink(env, b.platform, row.title, itemId) : 0;
-  return json({ ok: true, also });
+  const mgmt = (await env.DB.prepare('SELECT mgmt_no FROM items WHERE id = ?').bind(itemId).first())?.mgmt_no;
+  return json({ ok: true, also, mgmt_no: mgmt });
 }
 
 // 手動の値下げ（PCが動いていなかった日のメルカリ）：今日の残りの一覧と、「下げた」の記録
