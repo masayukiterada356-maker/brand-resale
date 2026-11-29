@@ -115,7 +115,9 @@ export function dropPrice(page, item) {
   return changePrice(page, {
     editUrl: `https://fril.jp/item/${item.external_id}/edit`,
     priceSelectors: ['input[name="sellPrice"]'],
-    saveTexts: ['変更する', '更新する', '保存する'],
+    // 編集画面の一番下は「下書きに保存する」「確認する」。確認する → 確認の画面で最後のボタン
+    saveTexts: ['確認する'],
+    confirmTexts: ['変更する', '更新する', 'この内容で変更する', 'この内容で更新する', '変更を保存する', '保存する'],
   }, item);
 }
 

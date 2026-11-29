@@ -88,7 +88,7 @@ export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl, wa
 }
 
 // 編集画面で価格を変える：今の価格が予定どおりか確かめてから、新しい価格を入れて保存
-export async function changePrice(page, { editUrl, openEdit, priceSelectors, saveTexts }, item) {
+export async function changePrice(page, { editUrl, openEdit, priceSelectors, saveTexts, confirmTexts }, item) {
   if (editUrl) await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
   else await openEdit(page, item);
   await pause(2000, 3500);
@@ -110,20 +110,23 @@ export async function changePrice(page, { editUrl, openEdit, priceSelectors, sav
   await pause(600, 1200);
   if (Number((await input.inputValue()).replace(/[^\d]/g, '')) !== item.new_price) throw new StepError('価格', '新しい価格が入りませんでした');
 
-  let btn = null;
-  for (const t of saveTexts) { btn = await byText(page, 'button, input[type=submit], a', t); if (btn) break; }
-  if (!btn) throw new StepError('保存', `保存のボタン（${saveTexts.join('・')}）が見つかりません`);
-  const label = ((await btn.innerText().catch(() => '')) || (await btn.getAttribute('value')) || '').trim();
-  if (/削除|停止|出品する|下書き/.test(label)) throw new StepError('保存', `押そうとしたボタンが価格の保存ではありません（${label}）`);
-  await btn.scrollIntoViewIfNeeded();
-  await pause(500, 1000);
-  await btn.click();
-  await sleep(3500);
-  // 確認の画面が出るフリマもある
-  const ok = await byText(page, 'button', 'OK') || await byText(page, 'button', '変更する');
-  if (ok && (await ok.isVisible().catch(() => false))) { await ok.click().catch(() => {}); await sleep(2500); }
-  // 確かめる時：編集画面を開き直して、新しい価格が保存されたかを見る
+  // 保存のボタン →（確認の画面・ポップアップ）→ 最後のボタン
+  await clickStep(page, '保存', saveTexts);
+  if (confirmTexts?.length) {
+    await pause(2500, 3500);
+    await clickStep(page, '確認の画面', confirmTexts);
+  }
+  // ポップアップが出たら、その中の決定のボタンを押す
+  await sleep(2500);
+  const dlg = page.locator('[role="dialog"], [role="alertdialog"], .modal, [class*="Modal"], [class*="modal"]').filter({ hasText: /変更|更新|保存|OK|はい/ }).last();
+  if (await dlg.isVisible().catch(() => false)) {
+    const ok = dlg.locator('button, a').filter({ hasText: /^(\s*)(変更する|更新する|保存する|OK|はい|変更を保存する|この内容で変更する)(\s*)$/ }).last();
+    if (await ok.isVisible().catch(() => false)) { await ok.click(); await sleep(3000); }
+  }
+  await sleep(2000);
+  // 確かめる時：保存した直後の画面を記録し、編集画面を開き直して、新しい価格が保存されたかを見る
   if (item.verify) {
+    if (item.afterSave) await item.afterSave(page).catch(() => {});
     if (editUrl) await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
     else await openEdit(page, item);
     await pause(2500, 3500);
@@ -159,4 +162,31 @@ export async function stopListing(page, { editUrl, openEdit, stopTexts }, item) 
     }
   }
   return { status: 'stopped', label };
+}
+
+// 画面に見えているボタンの文字（エラーの時に、どのボタンがあるかを知らせる）
+export async function visibleButtons(page) {
+  const texts = await page.$$eval('button, a[role="button"], input[type=submit]', (els) => els
+    .filter((e) => e.offsetParent !== null)
+    .map((e) => (e.innerText || e.value || '').trim().replace(/\s+/g, ' '))
+    .filter((t) => t && t.length <= 20));
+  return [...new Set(texts)].slice(0, 25);
+}
+
+// 決められた文字のボタンを1つ押す。危ないボタン（削除・停止・下書き・出品する）は押さない
+async function clickStep(page, step, texts) {
+  let btn = null;
+  for (const t of texts) {
+    btn = await byText(page, 'button, input[type=submit], a', t);
+    if (btn) break;
+  }
+  if (!btn) {
+    const all = await visibleButtons(page).catch(() => []);
+    throw new StepError(step, `「${texts.join('」「')}」のボタンが見つかりません（画面のボタン：${all.join('／')}）`);
+  }
+  const label = ((await btn.innerText().catch(() => '')) || (await btn.getAttribute('value')) || '').trim();
+  if (/削除|停止|下書き|出品する/.test(label)) throw new StepError(step, `押そうとしたボタンが価格の保存ではありません（${label}）`);
+  await btn.scrollIntoViewIfNeeded();
+  await pause(500, 1000);
+  await btn.click();
 }

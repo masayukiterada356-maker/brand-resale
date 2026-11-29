@@ -458,6 +458,7 @@ async function cmdPriceTest(cfg) {
       const item = plan.items[0];
       if (!item) { log(`${site.name}：試せる出品がありません（今日はもう下げた・下限に到達など）`); continue; }
       item.verify = true;
+      item.afterSave = (p) => screenshot(p, `pricetest_${key}_after_save`);
       log(`${site.name}：${item.mgmt_no}（${item.external_id}）を試します。今 ${item.current_price ?? '（編集画面で読む）'}円・損益分岐点 ${item.floor}円`);
       try {
         const r = await site.dropPrice(page, item);
