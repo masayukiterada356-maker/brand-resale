@@ -88,7 +88,7 @@ export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl, wa
 }
 
 // 編集画面で価格を変える：今の価格が予定どおりか確かめてから、新しい価格を入れて保存
-export async function changePrice(page, { editUrl, openEdit, priceSelectors, saveTexts, confirmTexts }, item) {
+export async function changePrice(page, { editUrl, openEdit, priceSelectors, saveTexts, confirmTexts, pickLast = false, waitLeave = false }, item) {
   if (editUrl) await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
   else await openEdit(page, item);
   await pause(2000, 3500);
@@ -111,10 +111,20 @@ export async function changePrice(page, { editUrl, openEdit, priceSelectors, sav
   if (Number((await input.inputValue()).replace(/[^\d]/g, '')) !== item.new_price) throw new StepError('価格', '新しい価格が入りませんでした');
 
   // 保存のボタン →（確認の画面・ポップアップ）→ 最後のボタン
-  await clickStep(page, '保存', saveTexts);
+  const before = page.url();
+  await clickStep(page, '保存', saveTexts, { last: pickLast });
   if (confirmTexts?.length) {
     await pause(2500, 3500);
-    await clickStep(page, '確認の画面', confirmTexts);
+    await clickStep(page, '確認の画面', confirmTexts, { last: pickLast });
+  } else if (waitLeave) {
+    // 画面が切り替わるまで待つ（切り替わらなければ、もう一度だけ押す）
+    if (!(await leftPage(page, before, 15000))) {
+      await clickStep(page, '保存（2回目）', saveTexts, { last: true }).catch(() => {});
+      if (!(await leftPage(page, before, 15000))) {
+        const errs = await errorTexts(page);
+        throw new StepError('保存', `「${saveTexts[0]}」を押しても画面が変わりません${errs.length ? `（画面の文：${errs.join('／')}）` : ''}`);
+      }
+    }
   }
   // ポップアップが出たら、その中の決定のボタンを押す
   await sleep(2500);
@@ -174,10 +184,10 @@ export async function visibleButtons(page) {
 }
 
 // 決められた文字のボタンを1つ押す。危ないボタン（削除・停止・下書き・出品する）は押さない
-async function clickStep(page, step, texts) {
+async function clickStep(page, step, texts, { last = false } = {}) {
   let btn = null;
   for (const t of texts) {
-    btn = await byText(page, 'button, input[type=submit], a', t);
+    btn = last ? await lastByText(page, t) : await byText(page, 'button, input[type=submit], a', t);
     if (btn) break;
   }
   if (!btn) {
@@ -189,4 +199,38 @@ async function clickStep(page, step, texts) {
   await btn.scrollIntoViewIfNeeded();
   await pause(500, 1000);
   await btn.click();
+}
+
+// 画面の一番下にある、文字がぴったり同じボタン（同じ文字のボタンが複数ある画面用）
+async function lastByText(page, text) {
+  const loc = page.locator('button, input[type=submit], a').filter({ hasText: new RegExp(`^\\s*${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) });
+  const n = await loc.count();
+  let best = null;
+  let bestY = -1;
+  for (let i = 0; i < n; i++) {
+    const el = loc.nth(i);
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const box = await el.boundingBox().catch(() => null);
+    const y = box ? box.y + (await page.evaluate(() => window.scrollY)) : 0;
+    if (box && box.width > 40 && y > bestY) { best = el; bestY = y; }
+  }
+  return best;
+}
+
+// 画面（URL）が切り替わったか、確認のポップアップが出たか
+async function leftPage(page, before, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (page.url() !== before) return true;
+    if (await page.locator('[role="dialog"], [role="alertdialog"]').first().isVisible().catch(() => false)) return true;
+    await sleep(500);
+  }
+  return false;
+}
+
+// 画面に出ているエラーの文
+async function errorTexts(page) {
+  const t = await page.$$eval('[role="alert"], [class*="error"], [class*="Error"], [class*="warning"]', (els) => els
+    .filter((e) => e.offsetParent !== null).map((e) => (e.innerText || '').trim().replace(/\s+/g, ' ')).filter((x) => x && x.length < 80)).catch(() => []);
+  return [...new Set(t)].slice(0, 5);
 }

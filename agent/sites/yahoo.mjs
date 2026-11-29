@@ -110,7 +110,10 @@ export function dropPrice(page, item) {
       await edit.click();
     },
     priceSelectors: ['input[type="tel"]', 'input[name="price"]'],
-    saveTexts: ['変更する', '更新する', '保存する'],
+    // 一番下の赤い「変更する」を押し、画面が切り替わるのを待つ
+    saveTexts: ['変更する'],
+    pickLast: true,
+    waitLeave: true,
   }, item);
 }
 

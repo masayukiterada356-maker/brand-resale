@@ -60,7 +60,11 @@ if (/\/mypage\/listings|^\/sell$|\/my\/selling|\/my\/item\/selling/.test(P)) {
     document.getElementById('draft2').onclick = () => fetch('/__save', { method: 'POST', body: JSON.stringify({ ERROR: '下書きに保存が押された' }) });
     save.onclick = () => { const v = Number(pr.value); m.innerHTML = `<h1>確認</h1><p>価格 ${v}円</p><button id="back">戻る</button><button id="ok">変更する</button>`; ok.onclick = () => commit(v); };
   } else if (H === 'paypayfleamarket-sec.yahoo.co.jp') {
-    save.onclick = () => { const v = Number(pr.value); document.body.insertAdjacentHTML('beforeend', `<div role="dialog"><p>この内容で変更しますか？</p><button id="cx">キャンセル</button><button id="ok2">変更する</button></div>`); ok2.onclick = () => commit(v); };
+    // 上の方に、押しても何も起きない小さな「変更する」（本物の画面のまぎらわしいボタンのかわり）
+    m.insertAdjacentHTML('afterbegin', '<div><a href="#" id="decoy" style="font-size:10px">変更する</a></div>');
+    document.getElementById('decoy').onclick = (e) => e.preventDefault();
+    save.style.cssText = 'display:block;width:300px;margin-top:400px';
+    save.onclick = async () => { await commit(Number(pr.value)); history.pushState({}, '', '/item/' + id + '?updated=1'); };
   } else {
     save.onclick = () => commit(Number(pr.value));
   }
