@@ -404,6 +404,39 @@ async function cmdCheckStops(cfg) {
   log(`止め忘れのチェックが終わりました（止めた ${stopped}件・止められなかった ${failed}件）`);
 }
 
+// 読むだけの確認：3つのフリマの「出品中」の一覧を読んでアプリに送る（価格や出品は何も変えない）
+async function cmdListings(cfg) {
+  const release = await takeLock();
+  if (!release) { log('ほかの作業が動いているので、あとで試してください'); return; }
+  const app = new App(cfg);
+  const ctx = await openBrowser(cfg);
+  const page = ctx.pages()[0] || await ctx.newPage();
+  try {
+    for (const key of cfg.platforms) {
+      const site = SITES[key];
+      if (!site?.listListings) continue;
+      try {
+        const listings = await site.listListings(page);
+        await ensureLoggedIn(page, site);
+        const shot = await screenshot(page, `listings_${key}`);
+        log(`${site.name}：出品中の一覧から ${listings.length}件 読み取りました（画面の記録：${shot}）`);
+        for (const l of listings.slice(0, 3)) log(`    例）${l.external_id}｜${(l.title || '（タイトルなし）').slice(0, 40)}｜${l.price ?? '価格なし'}円`);
+        if (listings.length) {
+          const r = await app.sendListings(site.PLATFORM, listings, false);
+          log(`  → アプリで在庫と結び付き ${r.linked}件・確認待ち ${r.unlinked}件`);
+        }
+      } catch (e) {
+        log(`${site.name}：読めませんでした ${e.message}`);
+        await screenshot(page, `listings_${key}`);
+      }
+    }
+  } finally {
+    await ctx.close();
+    await release();
+  }
+  log('読むだけの確認が終わりました（価格や出品は何も変えていません）');
+}
+
 async function ensureLoggedIn(page, site) {
   if (/login|signin|accounts\.rakuten|login\.yahoo/.test(page.url())) {
     throw new LoginError(`${site.name}のログインが切れています。「npm run login」でログインし直してください`);
@@ -417,6 +450,7 @@ try {
   else if (cmd === 'check') await cmdCheck(cfg);
   else if (cmd === 'price') await cmdPrice(cfg);
   else if (cmd === 'check-stops') await cmdCheckStops(cfg);
+  else if (cmd === 'listings') await cmdListings(cfg);
   else await cmdRun(cfg);
 } catch (e) {
   log('止まりました：', e.message);

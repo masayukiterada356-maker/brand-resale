@@ -12,6 +12,7 @@
     "price-now": "node agent.mjs price --now rakuma,yahoo",
     "check-stops": "node agent.mjs check-stops",
     "check": "node agent.mjs check",
+    "listings": "node agent.mjs listings",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
