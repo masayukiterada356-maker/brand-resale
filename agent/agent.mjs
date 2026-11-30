@@ -162,6 +162,7 @@ async function cmdCheck(cfg) {
 
 async function cmdRun(cfg) {
   const app = new App(cfg);
+  if (!(await waitForNetwork(app, Date.now() + 4 * 3600e3))) return;
   const items = await app.queue(cfg.maxItemsPerRun);
   if (!items.length) { log('下書きを作る商品はありません'); return; }
   log(`${items.length}点の下書きを作ります`);
@@ -229,10 +230,33 @@ async function takeLock() {
     const old = JSON.parse(await readFile(file, 'utf8'));
     let alive = false;
     try { process.kill(old.pid, 0); alive = true; } catch { /* 動いていない */ }
-    if (alive && Date.now() - old.at < 6 * 3600e3) return null;
+    // 動いている間は5分ごとに時刻を書き直す。30分以上書き直されていなければ、止まった後の残りとみなす
+    if (alive && Date.now() - old.at < 30 * 60e3) return null;
   } catch { /* ロックなし */ }
-  await writeFile(file, JSON.stringify({ pid: process.pid, at: Date.now() }));
-  return async () => rm(file, { force: true });
+  const touch = () => writeFile(file, JSON.stringify({ pid: process.pid, at: Date.now() })).catch(() => {});
+  await touch();
+  const timer = setInterval(touch, 5 * 60e3);
+  return async () => { clearInterval(timer); await rm(file, { force: true }); };
+}
+
+// アプリとフリマにつながるか（会社のネットワークなどでは、つながらないことがある）
+// つながらない時は5分ごとに確かめて待つ。until を過ぎたらあきらめる
+async function waitForNetwork(app, until) {
+  let told = false;
+  for (;;) {
+    try {
+      await app.ping();
+      if (process.env.AGENT_FAKE_SITES) return true; // 練習用の画面の時はフリマを確かめない
+      const r = await fetch('https://jp.mercari.com/', { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+      if (r.status < 500) {
+        if (told) log('ネットにつながりました。始めます');
+        return true;
+      }
+    } catch { /* つながらない */ }
+    if (Date.now() + 5 * 60e3 > until) { log('ネットにつながらないまま時間が過ぎたので、やめます'); return false; }
+    if (!told) { log('アプリかフリマにつながりません（会社のネットワークなど）。5分ごとに確かめて待ちます'); told = true; }
+    await sleep(5 * 60e3);
+  }
 }
 
 async function cmdPrice(cfg) {
@@ -293,6 +317,7 @@ async function cmdPrice(cfg) {
       for (const k of keys) {
         const x = st[k];
         if (!isActive(k, now) || x.queue) continue;
+        if (!(await waitForNetwork(app, dayEnd))) return;
         const site = SITES[k];
         const p = await browser();
         try {
@@ -326,6 +351,8 @@ async function cmdPrice(cfg) {
       const k = ready[0];
       if (st[k].due > now) { await sleep(Math.min(st[k].due - now, 60000)); continue; }
 
+      if (!(await waitForNetwork(app, dayEnd))) return;
+      if (!isActive(k, Date.now())) continue;
       const item = st[k].queue.shift();
       const site = SITES[k];
       const p = await browser();
@@ -361,6 +388,7 @@ async function cmdCheckStops(cfg) {
   const release = await takeLock();
   if (!release) { log('ほかの作業が動いているので、止め忘れのチェックはあとにします'); return; }
   const app = new App(cfg);
+  if (!(await waitForNetwork(app, at('23:59')))) { await release(); return; }
   const ctx = await openBrowser(cfg);
   const page = ctx.pages()[0] || await ctx.newPage();
   let stopped = 0;

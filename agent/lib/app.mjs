@@ -22,7 +22,7 @@ export class App {
     return res;
   }
 
-  async ping() { return (await this.req('/api/agent/ping')).json(); }
+  async ping() { return (await this.req('/api/agent/ping', { signal: AbortSignal.timeout(20000) })).json(); }
 
   async queue(limit) { return (await (await this.req(`/api/agent/queue?limit=${limit}`)).json()).items; }
 
