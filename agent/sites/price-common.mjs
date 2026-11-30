@@ -88,7 +88,7 @@ export async function scrapeListings(page, { url, linkPattern, idFrom, toUrl, wa
 }
 
 // 編集画面で価格を変える：今の価格が予定どおりか確かめてから、新しい価格を入れて保存
-export async function changePrice(page, { editUrl, openEdit, priceSelectors, saveTexts, confirmTexts, pickLast = false, waitLeave = false }, item) {
+export async function changePrice(page, { editUrl, openEdit, priceSelectors, saveTexts, confirmTexts, confirmChecks = [], pickLast = false, waitLeave = false }, item) {
   if (editUrl) await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
   else await openEdit(page, item);
   await pause(2000, 3500);
@@ -115,6 +115,8 @@ export async function changePrice(page, { editUrl, openEdit, priceSelectors, sav
   await clickStep(page, '保存', saveTexts, { last: pickLast });
   if (confirmTexts?.length) {
     await pause(2500, 3500);
+    // 確認の画面で、決まったチェックボックスにチェックを入れる（例：ラクマの「お届け前鑑定」）
+    for (const t of confirmChecks) await checkBox(page, t);
     await clickStep(page, '確認の画面', confirmTexts, { last: pickLast });
   } else if (waitLeave) {
     // 画面が切り替わるまで待つ（切り替わらなければ、もう一度だけ押す）
@@ -233,4 +235,25 @@ async function errorTexts(page) {
   const t = await page.$$eval('[role="alert"], [class*="error"], [class*="Error"], [class*="warning"]', (els) => els
     .filter((e) => e.offsetParent !== null).map((e) => (e.innerText || '').trim().replace(/\s+/g, ' ')).filter((x) => x && x.length < 80)).catch(() => []);
   return [...new Set(t)].slice(0, 5);
+}
+
+// 文字 text を含むチェックボックスにチェックを入れる（画面にない時は何もしない）
+async function checkBox(page, text) {
+  const byRole = page.getByRole('checkbox', { name: new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) });
+  const label = page.locator('label').filter({ hasText: text });
+  for (const loc of [byRole, label.locator('input[type=checkbox]')]) {
+    const n = await loc.count().catch(() => 0);
+    for (let i = 0; i < n; i++) {
+      const box = loc.nth(i);
+      if (await box.isChecked().catch(() => true)) continue;
+      // 見えるところ（ラベル）を押す → だめなら箱そのものに入れる
+      const lab = label.first();
+      if (await lab.isVisible().catch(() => false)) await lab.click().catch(() => {});
+      if (!(await box.isChecked().catch(() => false))) await box.check({ force: true }).catch(() => {});
+      if (!(await box.isChecked().catch(() => false))) throw new StepError('確認の画面', `「${text}」のチェックを入れられませんでした`);
+      await pause(600, 1200);
+    }
+    if (n) return true;
+  }
+  return false;
 }

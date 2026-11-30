@@ -58,7 +58,9 @@ if (/\/mypage\/listings|^\/sell$|\/my\/selling|\/my\/item\/selling/.test(P)) {
     save.textContent = '確認する';
     save.insertAdjacentHTML('beforebegin', '<button id="draft2">下書きに保存する</button>');
     document.getElementById('draft2').onclick = () => fetch('/__save', { method: 'POST', body: JSON.stringify({ ERROR: '下書きに保存が押された' }) });
-    save.onclick = () => { const v = Number(pr.value); m.innerHTML = `<h1>確認</h1><p>価格 ${v}円</p><button id="back">戻る</button><button id="ok">変更する</button>`; ok.onclick = () => commit(v); };
+    save.onclick = () => { const v = Number(pr.value); m.innerHTML = `<h1>確認</h1><p>価格 ${v}円</p><label class="chakra-checkbox"><input type="checkbox" id="kantei" style="position:absolute;opacity:0;width:1px;height:1px"><span class="box">□</span><span>「お届け前鑑定」の対象であると確認済み</span></label><br><button id="back">戻る</button><button id="ok" type="submit" disabled>更新する</button>`;
+      kantei.onchange = () => { ok.disabled = !kantei.checked; };
+      ok.onclick = () => commit(v); };
   } else if (H === 'paypayfleamarket-sec.yahoo.co.jp') {
     // 上の方に、押しても何も起きない小さな「変更する」（本物の画面のまぎらわしいボタンのかわり）
     m.insertAdjacentHTML('afterbegin', '<div><a href="#" id="decoy" style="font-size:10px">変更する</a></div>');
