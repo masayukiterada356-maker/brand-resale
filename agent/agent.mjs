@@ -303,6 +303,7 @@ async function cmdPrice(cfg) {
 
   let ctx = null;
   let page = null;
+  let reopened = 0;
   const browser = async () => {
     if (!ctx) { ctx = await openBrowser(cfg); page = ctx.pages()[0] || await ctx.newPage(); }
     return page;
@@ -369,6 +370,16 @@ async function cmdPrice(cfg) {
           await app.priceResult({ platform: item.platform, external_id: item.external_id, status: 'done', old_price: item.current_price, new_price: item.new_price });
         }
       } catch (e) {
+        // Chromeが閉じられた・落ちた時：失敗にせず、Chromeを開き直して同じ商品からやり直す（3回まで）
+        if (/has been closed|Target closed|browser has disconnected/i.test(e.message) && reopened < 3) {
+          reopened++;
+          log(`  Chromeが閉じられました。開き直して続けます（${reopened}回目）`);
+          st[k].queue.unshift(item);
+          try { await ctx?.close(); } catch { /* もう閉じている */ }
+          ctx = null; page = null;
+          await sleep(10000);
+          continue;
+        }
         const shot = await screenshot(p, `price_${item.mgmt_no}_${k}`);
         log(`  ${item.mgmt_no} ${item.platform}：失敗 ${e.message}（${shot}）`);
         await app.priceResult({ platform: item.platform, external_id: item.external_id, status: 'error', old_price: item.current_price, message: e.message }).catch(() => {});

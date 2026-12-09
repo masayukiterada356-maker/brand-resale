@@ -117,7 +117,7 @@ export async function changePrice(page, { editUrl, openEdit, priceSelectors, sav
     await pause(2500, 3500);
     // 確認の画面で、決まったチェックボックスにチェックを入れる（例：ラクマの「お届け前鑑定」）
     for (const t of confirmChecks) await checkBox(page, t);
-    await clickStep(page, '確認の画面', confirmTexts, { last: pickLast });
+    await clickEnabled(page, '確認の画面', confirmTexts);
   } else if (waitLeave) {
     // 画面が切り替わるまで待つ（切り替わらなければ、もう一度だけ押す）
     if (!(await leftPage(page, before, 15000))) {
@@ -256,4 +256,29 @@ async function checkBox(page, text) {
     if (n) return true;
   }
   return false;
+}
+
+// 押せる状態のボタンだけを探して押す。灰色（押せない）なら、チェックの入っていない項目を書き出して知らせる
+async function clickEnabled(page, step, texts) {
+  const end = Date.now() + 10000;
+  let disabled = null;
+  while (Date.now() < end) {
+    for (const t of texts) {
+      const loc = page.locator('button, input[type=submit], a').filter({ hasText: new RegExp(`^\\s*${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) });
+      const n = await loc.count().catch(() => 0);
+      for (let i = n - 1; i >= 0; i--) {
+        const b = loc.nth(i);
+        if (!(await b.isVisible().catch(() => false))) continue;
+        if (await b.isEnabled().catch(() => false)) { await b.click(); return; }
+        disabled = t;
+      }
+    }
+    await sleep(500);
+  }
+  if (!disabled) return clickStep(page, step, texts); // 見つからない時は、今までどおり（ボタンの一覧を知らせる）
+  const unchecked = await page.$$eval('input[type=checkbox]', (els) => els.filter((e) => !e.checked).map((e) => {
+    const l = e.closest('label') || (e.id && document.querySelector(`label[for="${e.id}"]`)) || e.parentElement;
+    return (l?.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  }).filter(Boolean)).catch(() => []);
+  throw new StepError(step, `「${disabled}」が押せない状態です${unchecked.length ? `（チェックの入っていない項目：${unchecked.join('／')}）` : ''}`);
 }
