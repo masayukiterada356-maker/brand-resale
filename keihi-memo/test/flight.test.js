@@ -1,0 +1,18 @@
+const {chromium,devices}=require('playwright');const http=require('http');const fs=require('fs');const path=require('path');
+const root=process.argv[2],out=process.argv[3];
+const srv=http.createServer((q,r)=>{let f=path.join(root,q.url.split('?')[0]);if(f.endsWith('/'))f+='index.html';fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end();}r.writeHead(200,{'content-type':f.endsWith('.html')?'text/html; charset=utf-8':''});r.end(d);});}).listen(8128);
+(async()=>{const b=await chromium.launch();const c=await b.newContext({...devices['iPhone 13']});
+await c.addInitScript(()=>{Object.defineProperty(navigator,'standalone',{get:()=>true});});
+const p=await c.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+let n=0;p.on('dialog',d=>{n++; n===1? d.accept('新千歳空港') : d.accept();});
+await p.goto('http://localhost:8128/');await p.waitForTimeout(400);
+await p.click('#catBtns >> text=飛行機代');await p.click('#fromChips >> text=中部国際空港');await p.click('#toChips >> text=その他…');
+await p.click('#tripSeg >> text=往復');await p.fill('#amt','52000');await p.screenshot({path:out+'/12-air.png',fullPage:true});
+await p.click('#addLineBtn');
+await p.click('#catBtns >> text=宿泊代');await p.fill('#hotel','札幌ホテル');await p.dispatchEvent('#hotel','input');await p.fill('#amt','9000');await p.fill('#memo','札幌出張');
+await p.click('#saveBtn');await p.waitForTimeout(400);
+console.log(await p.evaluate(()=>allText()));
+await p.click('#catBtns >> text=飛行機代');console.log('chips',await p.evaluate(()=>[...document.querySelectorAll('#fromChips .chip')].map(x=>x.textContent).join(',')));
+await p.click('#fromChips >> text=新千歳空港');await p.click('#toChips >> text=中部国際空港');console.log('autofill',await p.inputValue('#amt'));
+await p.click('nav >> text=設定');await p.waitForTimeout(200);await p.screenshot({path:out+'/13-set.png'});
+console.log('errors',errs);await b.close();srv.close();})();
