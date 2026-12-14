@@ -320,6 +320,13 @@ async function cmdPrice(cfg) {
         if (!isActive(k, now) || x.queue) continue;
         if (!(await waitForNetwork(app, dayEnd))) return;
         const site = SITES[k];
+        // 今日の分がもう終わっていれば、Chromeを開かずに次へ（予定が何度も動いても大丈夫なように）
+        const pre = await app.pricePlan(300, site.PLATFORM).catch(() => null);
+        if (pre && !pre.items.length) {
+          x.queue = []; x.remaining = 0;
+          log(`${site.name}：今日の分は終わっています（${pre.done_today?.[site.PLATFORM] ?? 0}件済み）`);
+          continue;
+        }
         const p = await browser();
         try {
           const listings = await site.listListings(p);
