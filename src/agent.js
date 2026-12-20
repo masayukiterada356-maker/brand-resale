@@ -22,6 +22,9 @@ export function agentAuthorized(req, env) {
 // 下書きを作る商品：出品文が確認済みで、まだ下書きができていないフリマがあるもの
 async function queue(url, env) {
   const limit = Math.min(Number(url.searchParams.get('limit')) || 5, 20);
+  // 下書き作りを一時的に止める（本物の画面に合わせて直している間など）
+  const paused = await env.DB.prepare("SELECT value FROM settings WHERE key = 'drafts_paused'").first();
+  if (paused?.value === '1') return json({ items: [], paused: true });
   const { results } = await env.DB.prepare(`SELECT i.id, i.mgmt_no, i.brand, i.thumb_version, i.thumb_photo_id,
         l.title, l.description, l.condition, l.target, l.category, l.price,
         (SELECT group_concat(d.platform || ':' || d.status || ':' || d.attempts) FROM listing_drafts d WHERE d.item_id = i.id) AS done

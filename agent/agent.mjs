@@ -453,6 +453,42 @@ async function cmdCheckStops(cfg) {
   log(`止め忘れのチェックが終わりました（止めた ${stopped}件・止められなかった ${failed}件）`);
 }
 
+// 出品（下書き）の画面の作りを調べる：画面の記録と、入力欄・ボタンの一覧を logs に保存（何も入力・保存しない）
+async function cmdInspect(cfg) {
+  const ctx = await openBrowser(cfg);
+  const page = ctx.pages()[0] || await ctx.newPage();
+  const out = [];
+  try {
+    for (const key of cfg.platforms) {
+      const site = SITES[key];
+      if (!site?.URL) continue;
+      await page.goto(site.URL, { waitUntil: 'domcontentloaded' });
+      await sleep(10000);
+      const info = await page.evaluate(() => {
+        const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+        const txt = (e) => (e.innerText || e.value || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+        const attrs = (e) => Object.fromEntries([...e.attributes].filter((a) => !/^(class|style)$/.test(a.name)).map((a) => [a.name, a.value.slice(0, 80)]));
+        return {
+          url: location.href,
+          files: [...document.querySelectorAll('input[type=file]')].map((e) => ({ ...attrs(e), visible: vis(e) })),
+          inputs: [...document.querySelectorAll('input:not([type=hidden]):not([type=file]), textarea')].map((e) => ({ tag: e.tagName, ...attrs(e), visible: vis(e) })).slice(0, 60),
+          selects: [...document.querySelectorAll('select')].map((e) => ({ ...attrs(e), options: [...e.options].slice(0, 15).map((o) => `${o.value}:${o.text.trim()}`) })),
+          buttons: [...document.querySelectorAll('button, a, [role=button], label')].filter(vis).map((e) => `${e.tagName}${e.getAttribute('data-testid') ? '#' + e.getAttribute('data-testid') : ''}:${txt(e)}${e.getAttribute('href') ? ' → ' + e.getAttribute('href').slice(0, 60) : ''}`).filter((x) => !/:$/.test(x)).slice(0, 150),
+          dialogs: [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true]')].filter(vis).map(txt),
+        };
+      });
+      const shot = await screenshot(page, `inspect_${key}`);
+      out.push({ site: key, ...info, screenshot: shot });
+      log(`${site.name}：調べました（写真の入れ口 ${info.files.length}個・入力欄 ${info.inputs.length}個・ボタン ${info.buttons.length}個）`);
+    }
+  } finally {
+    await ctx.close();
+  }
+  const file = join(HERE, 'logs', 'inspect.json');
+  await writeFile(file, JSON.stringify(out, null, 1));
+  log(`保存しました：${file}`);
+}
+
 // 読むだけの確認：3つのフリマの「出品中」の一覧を読んでアプリに送る（価格や出品は何も変えない）
 async function cmdListings(cfg) {
   const release = await takeLock();
@@ -550,6 +586,7 @@ try {
   else if (cmd === 'check-stops') await cmdCheckStops(cfg);
   else if (cmd === 'listings') await cmdListings(cfg);
   else if (cmd === 'price-test') await cmdPriceTest(cfg);
+  else if (cmd === 'inspect') await cmdInspect(cfg);
   else await cmdRun(cfg);
 } catch (e) {
   log('止まりました：', e.message);

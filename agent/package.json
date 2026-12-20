@@ -14,7 +14,8 @@
     "check": "node agent.mjs check",
     "listings": "node agent.mjs listings",
     "price-test": "node agent.mjs price-test",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "inspect": "node agent.mjs inspect"
   },
   "dependencies": {
     "playwright": "1.63.0"
