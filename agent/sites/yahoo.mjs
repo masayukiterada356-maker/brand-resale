@@ -60,11 +60,14 @@ async function addPhotos(page, files) {
   if (!fc) {
     const input = page.locator('input[type="file"]').first();
     if (await input.count()) { await input.setInputFiles(files); return; }
+    // 小さな画面（ダイアログ）が出た時だけ、その中の「パソコンから」などを探す。画面全体のボタンは押さない
     const dlg = page.locator('[role="dialog"], [aria-modal="true"]').last();
-    const scope = (await dlg.count()) ? dlg : page;
-    for (const b of await scope.locator('button, label, a, [role="button"]').all()) {
+    if (!(await dlg.count()) || !(await dlg.isVisible().catch(() => false))) {
+      throw new StepError('写真', '「画像を追加する」を押しても、ファイルを選ぶ画面が出ませんでした');
+    }
+    for (const b of await dlg.locator('button, label, a, [role="button"]').all()) {
       const t = (await b.innerText().catch(() => '')).trim();
-      if (!/パソコン|PC|ファイル|選択|アップロード|画像を追加/.test(t) || !(await b.isVisible().catch(() => false))) continue;
+      if (!/パソコン|PC|ファイル|アップロード/.test(t) || !(await b.isVisible().catch(() => false))) continue;
       const c2 = page.waitForEvent('filechooser', { timeout: 6000 }).catch(() => null);
       await b.click().catch(() => {});
       fc = await c2;
@@ -73,7 +76,7 @@ async function addPhotos(page, files) {
       if (await inp.count()) { await inp.setInputFiles(files); return; }
     }
     if (!fc) {
-      const shown = (await scope.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 120);
+      const shown = (await dlg.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 150);
       throw new StepError('写真', `ファイルを選ぶ画面が出ませんでした（出ていた画面：${shown}）`);
     }
   }
