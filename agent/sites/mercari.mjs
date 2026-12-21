@@ -14,12 +14,26 @@ const CONDITION_NO = {
 const onCreate = (page) => /\/sell\/create/.test(page.url());
 
 // 出品画面の「〜を選択する」を押す（押すと別の画面に切り替わる）
-async function openPicker(page, text) {
-  const el = await byText(page, 'a, button, div[role="button"], [data-testid]', text, { exact: false });
+// まず行き先（href）でリンクを探す。なければ文字で探し、一番内側の要素を押す。画面が切り替わったかも確かめる
+async function openPicker(page, text, hrefPart) {
+  let el = null;
+  if (hrefPart) {
+    for (const a of await page.locator(`a[href*="${hrefPart}"]`).all()) {
+      if (await a.isVisible().catch(() => false)) { el = a; break; }
+    }
+  }
+  if (!el && text) {
+    const loc = page.locator('a, button, [role="button"]').filter({ hasText: text });
+    for (let i = (await loc.count()) - 1; i >= 0; i--) {
+      if (await loc.nth(i).isVisible().catch(() => false)) { el = loc.nth(i); break; }
+    }
+  }
   if (!el) return false;
   await el.scrollIntoViewIfNeeded().catch(() => {});
   await el.click();
-  await pause(1800, 2800);
+  await page.waitForURL((u) => !/\/sell\/create/.test(String(u)), { timeout: 8000 }).catch(() => {});
+  await pause(1500, 2500);
+  if (onCreate(page)) throw new StepError(text || 'ブランド', '押しても選ぶ画面に切り替わりませんでした');
   return true;
 }
 
@@ -41,7 +55,7 @@ export async function createDraft(page, item, p, files, notes) {
   // 選ぶ画面（カテゴリ・状態・配送）は別の画面に切り替わるので、写真や文字より先に済ませる
   // カテゴリ（失敗しても下書きは作り、手で直してもらう）
   try {
-    if (!(await openPicker(page, 'カテゴリーを選択する')) && !(await openPicker(page, 'カテゴリー'))) {
+    if (!(await openPicker(page, 'カテゴリー', '/sell/categories'))) {
       throw new StepError('カテゴリ', '選ぶボタンが見つかりません');
     }
     const r = await walkTree(page, item.category,
@@ -55,7 +69,7 @@ export async function createDraft(page, item, p, files, notes) {
         return vis;
       },
       async () => onCreate(page), { maxDepth: 6 });
-    if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
+    if (!r.ok || !r.chosen.length) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
@@ -65,8 +79,7 @@ export async function createDraft(page, item, p, files, notes) {
 
   // ブランド（カテゴリによっては出てこない）
   try {
-    if (await openPicker(page, 'ブランドを選択する') || await openPicker(page, 'ブランド')) {
-      if (onCreate(page)) throw new StepError('ブランド', '選ぶ画面が開きませんでした');
+    if (await openPicker(page, null, '/sell/brands')) {
       const box = await firstVisible(page, ['input[type="search"]', 'input[placeholder*="ブランド"]', 'main input[type="text"]', 'input[type="text"]'], 5000);
       if (!box) throw new StepError('ブランド', '検索欄が見つかりません');
       await box.fill(item.brand);
@@ -88,7 +101,7 @@ export async function createDraft(page, item, p, files, notes) {
 
   // 商品の状態：「商品の状態を選択する」→ 状態の画面で選ぶ
   try {
-    if (!(await openPicker(page, '商品の状態を選択する')) && !(await openPicker(page, '商品の状態'))) {
+    if (!(await openPicker(page, '商品の状態', '/sell/conditions'))) {
       throw new StepError('商品の状態', '選ぶ場所が見つかりません');
     }
     const no = CONDITION_NO[item.condition] ?? 3;
@@ -104,7 +117,7 @@ export async function createDraft(page, item, p, files, notes) {
 
   // 配送の方法：らくらくメルカリ便 →「更新する」
   try {
-    if (await openPicker(page, '配送の方法を選択する')) {
+    if (await openPicker(page, '配送の方法', '/sell/shipping_methods')) {
       const want = page.getByText(p.shipping.method, { exact: false }).first();
       if (await want.isVisible().catch(() => false)) { await want.click(); await pause(800, 1500); }
       const radio = page.locator('input[name="selectedShippingMethod"]:checked');
