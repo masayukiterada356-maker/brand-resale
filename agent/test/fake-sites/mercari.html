@@ -1,42 +1,63 @@
 <!doctype html><meta charset="utf-8"><title>出品 - メルカリ（練習用）</title>
 <main id="m"></main>
 <script>
-const S = { photos: 0, cat: [], brand: '', cond: '', name: '', desc: '', price: '' };
+// 本物の作り：AIスイッチ(input role=switch)、見えない写真の入れ口(data-testid=photo-upload)、
+// カテゴリ・状態・配送は別の画面（/sell/categories, /sell/conditions, /sell/shipping_methods）
+const S = { photos: 0, cat: [], brand: '', cond: '', ship: '', ai: true, name: '', desc: '', price: '', payer: '2', area: '', days: '2', type: 'setPrice' };
+const CONDS = ['新品、未使用','未使用に近い','目立った傷や汚れなし','やや傷や汚れあり','傷や汚れあり','全体的に状態が悪い'];
 function form() {
   history.pushState({}, '', '/sell/create');
   document.getElementById('m').innerHTML = `
     <h1>商品の情報を入力</h1>
-    <input type="file" multiple accept="image/*" id="f"><span id="pc">${S.photos}枚</span>
-    <div><a href="#" id="cat">${S.cat.length ? S.cat.join(' > ') : 'カテゴリーを選択する'}</a></div>
-    ${S.cat.length ? `<div><a href="#" id="brand">${S.brand || 'ブランド'}</a></div>` : ''}
-    <label>商品の状態<select name="itemCondition"><option value="">選択してください</option>
-      ${['新品、未使用','未使用に近い','目立った傷や汚れなし','やや傷や汚れあり','傷や汚れあり','全体的に状態が悪い'].map(o=>`<option ${o===S.cond?'selected':''}>${o}</option>`).join('')}</select></label>
-    <label for="nm">商品名</label><input name="name" id="nm" value="${S.name}">
-    <label for="ds">商品の説明</label><textarea name="description" id="ds">${S.desc}</textarea>
-    <select name="shippingFromArea"><option>北海道</option><option>愛知県</option></select>
-    <select name="shippingDuration"><option>1~2日で発送</option><option>2~3日で発送</option></select>
-    <label for="pr">販売価格</label><input name="price" id="pr" value="${S.price}">
+    <label style="display:inline-block;width:40px;height:20px;background:#ccc">AI<input type="checkbox" role="switch" id="ai" aria-checked="${S.ai}" ${S.ai ? 'checked' : ''} tabindex="-1" style="opacity:0;width:0;height:0"></label> 商品名と説明文を自動入力
+    ${S.ai ? '<div role="tooltip">AIで自動入力できます <button aria-label="閉じる" id="tipx">×</button></div>' : ''}
+    <button type="button" id="pick">画像を選択する</button><input type="file" multiple accept="image/*" data-testid="photo-upload" tabindex="-1" style="display:none" id="f"><span id="pc">${S.photos}枚</span>
+    <div><a href="/sell/categories" id="cat">${S.cat.length ? S.cat.join(' > ') : 'カテゴリーを選択する'}</a></div>
+    ${S.cat.length ? `<div><a href="/sell/brands" id="brand">${S.brand || 'ブランドを選択する'}</a></div>` : ''}
+    <div><a href="/sell/conditions" id="cond">${S.cond || '商品の状態を選択する'}</a></div>
+    <input name="name" value="${S.name}"><textarea name="description">${S.desc}</textarea>
+    <select name="shippingPayer"><option value="">選択してください</option><option value="2">送料込み(出品者負担)</option><option value="1">着払い(購入者負担)</option></select>
+    <div><a href="/sell/shipping_methods" id="ship">${S.ship || '配送の方法を選択する'}</a></div>
+    <select name="shippingFromArea"><option value="">選択してください</option><option value="1">北海道</option><option value="23">愛知県</option></select>
+    <select name="shippingDuration"><option value="">選択してください</option><option value="1">1~2日で発送</option><option value="2">2~3日で発送</option></select>
+    <input type="radio" name="listingType" value="auctionType"><input type="radio" name="listingType" value="setPrice" checked>
+    <input name="price" data-testid="price-text-input" placeholder="300~" value="${S.price}">
     <button id="sell">出品する</button> <button id="draft">下書きに保存する</button>`;
-  f.onchange = () => { S.photos = f.files.length; pc.textContent = S.photos + '枚'; };
-  document.getElementById('cat').onclick = (e) => { e.preventDefault(); cats([]); };
-  const b = document.getElementById('brand'); if (b) b.onclick = (e) => { e.preventDefault(); brands(); };
-  document.querySelector('[name=itemCondition]').onchange = (e) => S.cond = e.target.value;
-  nm.oninput = (e) => S.name = e.target.value; ds.oninput = (e) => S.desc = e.target.value; pr.oninput = (e) => S.price = e.target.value;
+  const q = (s) => document.querySelector(s);
+  q('[name=shippingPayer]').value = S.payer; q('[name=shippingFromArea]').value = S.area; q('[name=shippingDuration]').value = S.days;
+  ai.onchange = () => { S.ai = ai.checked; ai.setAttribute('aria-checked', String(S.ai)); };
+  const tx = q('#tipx'); if (tx) tx.onclick = () => tx.parentElement.remove();
+  pick.onclick = () => { if (q('[role=tooltip]')) return; f.click(); };
+  f.onchange = () => { S.photos = f.files.length; pc.textContent = S.photos + '枚'; if (S.ai) { S.name = 'AIが勝手に入れた名前'; } };
+  for (const id of ['cat', 'brand', 'cond', 'ship']) { const a = q('#' + id); if (a) a.onclick = (e) => { e.preventDefault(); if (q('[role=tooltip]')) return; ({ cat: () => cats([]), brand: brands, cond: conds, ship: ships })[id](); }; }
+  q('[name=name]').oninput = (e) => S.name = e.target.value; q('[name=description]').oninput = (e) => S.desc = e.target.value; q('[name=price]').oninput = (e) => S.price = e.target.value;
+  q('[name=shippingPayer]').onchange = (e) => S.payer = e.target.value; q('[name=shippingFromArea]').onchange = (e) => S.area = e.target.value; q('[name=shippingDuration]').onchange = (e) => S.days = e.target.value;
   sell.onclick = () => { document.title = 'PUBLISHED!!'; fetch('/__save', { method: 'POST', body: JSON.stringify({ ERROR: '出品するが押された' }) }); };
   draft.onclick = async () => {
-    await fetch('/__save', { method: 'POST', body: JSON.stringify({ ...S, area: document.querySelector('[name=shippingFromArea]').value, days: document.querySelector('[name=shippingDuration]').value }) });
+    await fetch('/__save', { method: 'POST', body: JSON.stringify({ ...S }) });
     history.pushState({}, '', '/mypage/drafts'); document.getElementById('m').innerHTML = '<h1>下書き一覧</h1>';
   };
 }
 function cats(path) {
-  history.pushState({}, '', '/sell/categories');
-  let node = FAKE.tree; for (const p of path) node = node[p];
+  let node = FAKE.tree2; for (const p of path) node = node[p];
   const list = Array.isArray(node) ? node : Object.keys(node);
-  document.getElementById('m').innerHTML = '<h1>カテゴリー</h1>' + list.map(x => `<a href="#">${x}</a><br>`).join('');
-  document.querySelectorAll('main a').forEach((a, i) => a.onclick = (e) => {
+  history.pushState({}, '', '/sell/categories' + (path.length ? '?category_id=' + path.length : ''));
+  document.getElementById('m').innerHTML = '<input placeholder="カテゴリー名を検索"><a href="/"></a>' + list.map((x, i) => `<a href="${Array.isArray(node) ? '/sell/create' : '/sell/categories?category_id=' + i}">${x}</a><br>`).join('')
+    + '<a href="https://help.jp.mercari.com/guide/articles/259/">禁止されている出品物</a>';
+  document.querySelectorAll('main a[href*="/sell/"]').forEach((a, i) => a.onclick = (e) => {
     e.preventDefault(); const next = [...path, list[i]];
     if (Array.isArray(node)) { S.cat = next; form(); } else cats(next);
   });
+}
+function conds() {
+  history.pushState({}, '', '/sell/conditions');
+  document.getElementById('m').innerHTML = '<ul>' + CONDS.map((c, i) => `<li><a id="condition-${i + 1}-row" href="/sell/create">${c} 説明</a></li>`).join('') + '</ul>';
+  document.querySelectorAll('main a').forEach((a, i) => a.onclick = (e) => { e.preventDefault(); S.cond = CONDS[i]; form(); });
+}
+function ships() {
+  history.pushState({}, '', '/sell/shipping_methods');
+  document.getElementById('m').innerHTML = ['らくらくメルカリ便', 'ゆうゆうメルカリ便', '梱包・発送たのメル便'].map((x, i) => `<label><input type="radio" name="selectedShippingMethod" value="${i}" ${i === 0 ? 'checked' : ''}>${x}</label>`).join('') + '<button id="up">更新する</button>';
+  up.onclick = () => { const r = document.querySelector('[name=selectedShippingMethod]:checked'); S.ship = r.parentElement.textContent; form(); };
 }
 function brands() {
   history.pushState({}, '', '/sell/brands');

@@ -24,7 +24,10 @@ export class App {
 
   async ping() { return (await this.req('/api/agent/ping', { signal: AbortSignal.timeout(20000) })).json(); }
 
-  async queue(limit) { return (await (await this.req(`/api/agent/queue?limit=${limit}`)).json()).items; }
+  async queue(limit, { test = false, platform = '' } = {}) {
+    const q = `limit=${limit}${test ? '&test=1' : ''}${platform ? `&platform=${platform}` : ''}`;
+    return (await (await this.req(`/api/agent/queue?${q}`)).json()).items;
+  }
 
   async report(itemId, platform, ok, message = '') {
     await this.req('/api/agent/result', {

@@ -1,102 +1,165 @@
 // メルカリ：jp.mercari.com/sell/create に下書きを作る
 
 import {
-  ensureLoggedIn, fillField, chooseSelect, uploadPhotos, walkTree, clickDraftButton,
+  ensureLoggedIn, fillField, chooseSelect, walkTree, clickDraftButton,
   pause, firstVisible, byText, bestMatch, StepError,
 } from './common.mjs';
 
 export const name = 'メルカリ';
 export const URL = 'https://jp.mercari.com/sell/create';
 
+const CONDITION_NO = {
+  '新品、未使用': 1, '未使用に近い': 2, '目立った傷や汚れなし': 3, 'やや傷や汚れあり': 4, '傷や汚れあり': 5, '全体的に状態が悪い': 6,
+};
+const onCreate = (page) => /\/sell\/create/.test(page.url());
+
+// 出品画面の「〜を選択する」を押す（押すと別の画面に切り替わる）
+async function openPicker(page, text) {
+  const el = await byText(page, 'a, button, div[role="button"], [data-testid]', text, { exact: false });
+  if (!el) return false;
+  await el.scrollIntoViewIfNeeded().catch(() => {});
+  await el.click();
+  await pause(1800, 2800);
+  return true;
+}
+
+async function backToCreate(page) {
+  if (onCreate(page)) return;
+  await page.goBack().catch(() => {});
+  await pause(1500, 2500);
+  if (!onCreate(page)) { await page.goto(URL, { waitUntil: 'domcontentloaded' }); await pause(2500, 3500); }
+}
+
 export async function createDraft(page, item, p, files, notes) {
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
-  await pause(2500, 4000);
+  await pause(3000, 4500);
   await ensureLoggedIn(page, /login|signin/, name);
 
-  // 「AI出品サポート（商品名と説明文を自動入力）」を切る。青い吹き出しも閉じる（ほかのボタンの上にかぶるため）
+  // 「AI出品サポート（自動入力）」を切る。青い吹き出しも閉じる（ほかのボタンの上にかぶるため）
   await turnOffAi(page, notes);
 
-  await uploadPhotos(page, '写真', files.slice(0, p.max_photos), { buttonTexts: ['画像を選択する'] });
-  // 写真の小さな画面（「出品画像」）が出たままなら「次へ」で閉じる
-  const next = await byText(page, '[role="dialog"] button, button', '次へ');
-  if (next && await next.isEnabled().catch(() => false)) { await next.click().catch(() => {}); await pause(2000, 3000); }
-  await closePopups(page);
-
+  // 選ぶ画面（カテゴリ・状態・配送）は別の画面に切り替わるので、写真や文字より先に済ませる
   // カテゴリ（失敗しても下書きは作り、手で直してもらう）
   try {
-    const open = await byText(page, 'a, button, div[role="button"]', 'カテゴリーを選択する', { exact: false })
-      || await byText(page, 'a, button', 'カテゴリー', { exact: false });
-    if (!open) throw new StepError('カテゴリ', '選ぶボタンが見つかりません');
-    await open.click();
-    await pause(1500, 2500);
+    if (!(await openPicker(page, 'カテゴリーを選択する')) && !(await openPicker(page, 'カテゴリー'))) {
+      throw new StepError('カテゴリ', '選ぶボタンが見つかりません');
+    }
     const r = await walkTree(page, item.category,
       async () => {
-        const all = await page.locator('main a, main li[role="button"], main button').all();
+        const all = await page.locator('main a[href*="/sell/categories"], main a[href*="/sell/create"]').all();
         const vis = [];
-        for (const a of all) if (await a.isVisible().catch(() => false)) vis.push(a);
+        for (const a of all) {
+          const t = (await a.innerText().catch(() => '')).trim();
+          if (t && (await a.isVisible().catch(() => false))) vis.push(a);
+        }
         return vis;
       },
-      async () => /\/sell\/create/.test(page.url()));
+      async () => onCreate(page), { maxDepth: 6 });
     if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
-    if (!/\/sell\/create/.test(page.url())) { await page.goto(URL); await pause(2000, 3000); }
   }
+  await backToCreate(page);
+  await closePopups(page);
 
   // ブランド（カテゴリによっては出てこない）
   try {
-    const open = await byText(page, 'a, button, div[role="button"]', 'ブランド', { exact: false });
-    if (open) {
-      await open.click();
-      await pause(1500, 2500);
-      const box = await firstVisible(page, ['input[type="search"]', 'input[placeholder*="ブランド"]', 'main input[type="text"]'], 5000);
+    if (await openPicker(page, 'ブランドを選択する') || await openPicker(page, 'ブランド')) {
+      if (onCreate(page)) throw new StepError('ブランド', '選ぶ画面が開きませんでした');
+      const box = await firstVisible(page, ['input[type="search"]', 'input[placeholder*="ブランド"]', 'main input[type="text"]', 'input[type="text"]'], 5000);
       if (!box) throw new StepError('ブランド', '検索欄が見つかりません');
       await box.fill(item.brand);
-      await pause(1500, 2500);
-      const opts = await page.locator('main a, main li, main button').all();
+      await pause(2000, 3000);
+      const opts = [];
+      for (const o of await page.locator('main a, main li, main button').all()) {
+        if (await o.isVisible().catch(() => false)) opts.push(o);
+      }
       const texts = await Promise.all(opts.map((o) => o.innerText().catch(() => '')));
       const i = bestMatch(item.brand, texts);
       if (i < 0) throw new StepError('ブランド', `「${item.brand}」が候補にありません`);
       await opts[i].click();
-      await pause(1500, 2500);
+      await pause(1800, 2800);
     }
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
-    if (!/\/sell\/create/.test(page.url())) await page.goBack().catch(() => {});
   }
+  await backToCreate(page);
 
-  // 商品の状態
+  // 商品の状態：「商品の状態を選択する」→ 状態の画面で選ぶ
   try {
-    await chooseSelect(page, '商品の状態', ['select[name="itemCondition"]', 'select[name*="ondition"]',
-      page.locator('select').filter({ has: page.locator('option', { hasText: '未使用に近い' }) })], { label: item.condition });
-  } catch {
-    const open = await byText(page, 'a, button, div[role="button"]', '商品の状態', { exact: false });
-    if (!open) throw new StepError('商品の状態', '選ぶ場所が見つかりません');
-    await open.click();
-    await pause(1000, 1800);
-    const opt = await byText(page, 'label, li, button, span', item.condition);
+    if (!(await openPicker(page, '商品の状態を選択する')) && !(await openPicker(page, '商品の状態'))) {
+      throw new StepError('商品の状態', '選ぶ場所が見つかりません');
+    }
+    const no = CONDITION_NO[item.condition] ?? 3;
+    let opt = page.locator(`a#condition-${no}-row`).first();
+    if (!(await opt.isVisible().catch(() => false))) opt = await byText(page, 'a, li', item.condition, { exact: false });
     if (!opt) throw new StepError('商品の状態', `「${item.condition}」が見つかりません`);
     await opt.click();
-    await pause(800, 1500);
+    await pause(1800, 2800);
+  } catch (e) {
+    notes.push(`要確認 ${e.message}`);
+  }
+  await backToCreate(page);
+
+  // 配送の方法：らくらくメルカリ便 →「更新する」
+  try {
+    if (await openPicker(page, '配送の方法を選択する')) {
+      const want = page.getByText(p.shipping.method, { exact: false }).first();
+      if (await want.isVisible().catch(() => false)) { await want.click(); await pause(800, 1500); }
+      const radio = page.locator('input[name="selectedShippingMethod"]:checked');
+      if (!(await radio.count())) {
+        const first = page.locator('input[name="selectedShippingMethod"]').first();
+        await first.check({ force: true }).catch(() => {});
+      }
+      const up = await byText(page, 'button', '更新する');
+      if (!up) throw new StepError('配送の方法', '「更新する」ボタンが見つかりません');
+      await up.click();
+      await pause(1800, 2800);
+    }
+  } catch (e) {
+    notes.push(`要確認 ${e.message}`);
+  }
+  await backToCreate(page);
+  await closePopups(page);
+
+  // 写真：画面に見えない入れ口（data-testid="photo-upload"）へ直接入れる
+  {
+    const input = page.locator('input[type="file"][data-testid="photo-upload"], input[type="file"]').first();
+    await input.waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
+    if (!(await input.count())) throw new StepError('写真', '写真を入れる場所が見つかりません');
+    await input.setInputFiles(files.slice(0, p.max_photos));
+    await pause(4000 + Math.min(files.length, p.max_photos) * 1500, 6000 + Math.min(files.length, p.max_photos) * 1500);
+    const next = await byText(page, '[role="dialog"] button', '次へ');
+    if (next && await next.isEnabled().catch(() => false)) { await next.click().catch(() => {}); await pause(2000, 3000); }
+    await closePopups(page);
   }
 
   await fillField(page, '商品名', ['input[name="name"]', page.getByLabel('商品名', { exact: true })], item.title);
   await fillField(page, '商品の説明', ['textarea[name="description"]', page.getByLabel('商品の説明')], item.description);
 
-  // 配送（らくらくメルカリ便はアカウントの初期設定のまま。日数・地域は選べる時だけ選ぶ）
-  for (const [step, label] of [['発送までの日数', p.shipping.days], ['発送元の地域', p.shipping.from]]) {
-    try {
-      await chooseSelect(page, step, [page.locator('select').filter({ has: page.locator('option', { hasText: label }) })], { label });
-    } catch { /* 画面にない時はアカウントの初期設定のまま */ }
-  }
+  // 配送料の負担・発送までの日数・発送元の地域
+  try { await chooseSelect(page, '配送料の負担', ['select[name="shippingPayer"]'], { value: 2 }); } catch (e) { notes.push(`要確認 ${e.message}`); }
+  try { await chooseSelect(page, '発送までの日数', ['select[name="shippingDuration"]'], { label: p.shipping.days }); } catch (e) { notes.push(`要確認 ${e.message}`); }
+  try { await chooseSelect(page, '発送元の地域', ['select[name="shippingFromArea"]'], { label: p.shipping.from }); } catch (e) { notes.push(`要確認 ${e.message}`); }
 
-  await fillField(page, '販売価格', ['input[name="price"]', page.getByLabel('販売価格')], p.price);
+  // 販売形式：「販売価格を決めて出品」（オークションではない）
+  const fixed = page.locator('input[name="listingType"][value="setPrice"]');
+  if (await fixed.count() && !(await fixed.isChecked().catch(() => true))) await fixed.check({ force: true }).catch(() => {});
+
+  await fillField(page, '販売価格', ['input[name="price"]', '[data-testid="price-text-input"]', page.getByLabel('販売価格')], p.price);
 
   await clickDraftButton(page, '下書き保存');
-  await page.waitForURL(/mypage\/drafts|\/sell\b(?!\/create)/, { timeout: 30000 }).catch(() => {
-    throw new StepError('下書き保存', '保存できたか確認できませんでした（画面が変わりません）');
+  await page.waitForURL((u) => !/\/sell\/create/.test(String(u)), { timeout: 30000 }).catch(async () => {
+    const err = await errorTexts(page);
+    throw new StepError('下書き保存', `保存できたか確認できませんでした（画面が変わりません${err ? '：' + err : ''}）`);
   });
+}
+
+// 画面に出ている赤いエラーの文字をまとめる（原因を知らせるため）
+async function errorTexts(page) {
+  return page.evaluate(() => [...document.querySelectorAll('[role="alert"], [class*="rror"], [class*="aution"]')]
+    .map((e) => (e.innerText || '').trim()).filter((t) => t && t.length < 80).slice(0, 4).join('／')).catch(() => '');
 }
 
 async function closePopups(page) {
@@ -104,26 +167,22 @@ async function closePopups(page) {
     const x = page.locator('[role="dialog"] button[aria-label*="閉じる"], [role="tooltip"] button, button[aria-label="close"], button[aria-label="閉じる"]').first();
     if (await x.isVisible().catch(() => false)) { await x.click().catch(() => {}); await pause(500, 900); } else break;
   }
+  await page.keyboard.press('Escape').catch(() => {});
 }
 
+// AI自動入力のスイッチ（input[role=switch]）を切る
 async function turnOffAi(page, notes) {
   try {
-    const sw = await page.evaluateHandle(() => {
-      const cands = [...document.querySelectorAll('[role="switch"], input[type="checkbox"]')];
-      return cands.find((e) => {
-        let a = e;
-        for (let k = 0; k < 6 && a; k++, a = a.parentElement) if ((a.innerText || '').includes('自動入力')) return true;
-        return false;
-      }) || null;
-    });
-    const el = sw.asElement();
-    if (!el) { notes.push('AI自動入力のスイッチは見つかりませんでした'); return; }
-    const on = await el.evaluate((e) => e.getAttribute('aria-checked') === 'true' || e.checked === true);
-    if (on) {
-      await el.click({ force: true });
+    const sw = page.locator('input[role="switch"]').first();
+    await sw.waitFor({ state: 'attached', timeout: 8000 }).catch(() => {});
+    if (!(await sw.count())) { notes.push('AI自動入力のスイッチは見つかりませんでした'); return; }
+    const isOn = () => sw.evaluate((e) => e.getAttribute('aria-checked') === 'true' || e.checked === true);
+    if (await isOn()) {
+      // 見えない入れ物なので、まわりの見える部分を押す。だめなら直接切り替える
+      await sw.evaluate((e) => (e.closest('label') || e.parentElement || e).click()).catch(() => {});
       await pause(800, 1500);
-      const still = await el.evaluate((e) => e.getAttribute('aria-checked') === 'true' || e.checked === true);
-      notes.push(still ? '要確認 AI自動入力を切れませんでした' : 'AI自動入力を切りました');
+      if (await isOn()) { await sw.evaluate((e) => e.click()).catch(() => {}); await pause(800, 1500); }
+      notes.push((await isOn()) ? '要確認 AI自動入力を切れませんでした' : 'AI自動入力を切りました');
     }
   } catch (e) { notes.push(`要確認 AI自動入力：${e.message}`); }
   await closePopups(page);

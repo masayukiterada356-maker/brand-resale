@@ -2,7 +2,7 @@
 // 入力欄の目印は、これまでのスキル（flea-market-sheet-listing）で確かめたもの
 
 import {
-  ensureLoggedIn, fillField, uploadPhotos, walkTree, clickDraftButton,
+  ensureLoggedIn, fillField, walkTree, clickDraftButton,
   pause, firstVisible, byText, bestMatch, StepError,
 } from './common.mjs';
 
@@ -11,78 +11,159 @@ export const URL = 'https://paypayfleamarket-sec.yahoo.co.jp/item/add?from=sellT
 
 const REQUIRED = '選択してください（必須）';
 
-async function modalOptions(page) {
-  const dlg = page.locator('[role="dialog"]').last();
-  const scope = (await dlg.count()) ? dlg : page;
-  const all = await scope.locator('li').all();
+// 選ぶ一覧は、画面の中に出てくる <li> の並び（開く前から見えていた <li> は除く）
+async function visibleLiTexts(page) {
+  return page.evaluate(() => [...document.querySelectorAll('li')]
+    .filter((e) => e.offsetWidth || e.offsetHeight || e.getClientRects().length)
+    .map((e) => (e.innerText || '').trim()));
+}
+async function newOptions(page, before) {
   const vis = [];
-  for (const a of all) if (await a.isVisible().catch(() => false)) vis.push(a);
+  for (const li of await page.locator('li').all()) {
+    const t = (await li.innerText().catch(() => '')).trim();
+    if (!t || before.has(t) || /^(カテゴリ一覧|戻る|閉じる)$/.test(t)) continue;
+    if (await li.isVisible().catch(() => false)) vis.push(li);
+  }
   return vis;
+}
+const requiredCount = (page) => page.locator('div, button, span, p').filter({ hasText: new RegExp(`^\\s*${REQUIRED.replace(/[()（）]/g, '.')}\\s*>?\\s*$`) }).count();
+
+async function closeModals(page) {
+  // 最初に出るお知らせ（「今後は表示しない」「OK」）と、製品を選ぶ画面（「選択しない」）を閉じる
+  for (let i = 0; i < 3; i++) {
+    const b = await byText(page, 'button', '選択しない') || await byText(page, 'button', 'OK');
+    if (!b) return;
+    await b.click().catch(() => {});
+    await pause(700, 1200);
+  }
+}
+
+async function openRequired(page) {
+  const loc = page.locator('div, button, span, p').filter({ hasText: new RegExp(`^\\s*${REQUIRED.replace(/[()（）]/g, '.')}\\s*>?\\s*$`) });
+  const n = await loc.count();
+  // 一番内側（一番最後に見つかったもの）より、最初の行を押す
+  for (let i = 0; i < n; i++) {
+    const e = loc.nth(i);
+    if (await e.isVisible().catch(() => false)) { await e.scrollIntoViewIfNeeded().catch(() => {}); await e.click(); return true; }
+  }
+  return false;
+}
+
+// 写真：「画像を追加する」を押してファイルを選ぶ。小さな画面が出た時は、その中の「パソコンから」などを押す
+async function addPhotos(page, files) {
+  const btn = await byText(page, 'button', '画像を追加する', { exact: false });
+  if (!btn) throw new StepError('写真', '「画像を追加する」ボタンが見つかりません');
+  await btn.scrollIntoViewIfNeeded().catch(() => {});
+  const chooser = page.waitForEvent('filechooser', { timeout: 8000 }).catch(() => null);
+  await btn.click();
+  let fc = await chooser;
+  if (!fc) {
+    const input = page.locator('input[type="file"]').first();
+    if (await input.count()) { await input.setInputFiles(files); return; }
+    const dlg = page.locator('[role="dialog"], [aria-modal="true"]').last();
+    const scope = (await dlg.count()) ? dlg : page;
+    for (const b of await scope.locator('button, label, a, [role="button"]').all()) {
+      const t = (await b.innerText().catch(() => '')).trim();
+      if (!/パソコン|PC|ファイル|選択|アップロード|画像を追加/.test(t) || !(await b.isVisible().catch(() => false))) continue;
+      const c2 = page.waitForEvent('filechooser', { timeout: 6000 }).catch(() => null);
+      await b.click().catch(() => {});
+      fc = await c2;
+      if (fc) break;
+      const inp = page.locator('input[type="file"]').first();
+      if (await inp.count()) { await inp.setInputFiles(files); return; }
+    }
+    if (!fc) {
+      const shown = (await scope.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 120);
+      throw new StepError('写真', `ファイルを選ぶ画面が出ませんでした（出ていた画面：${shown}）`);
+    }
+  }
+  await fc.setFiles(files);
 }
 
 export async function createDraft(page, item, p, files, notes) {
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
-  await pause(2500, 4000);
+  await pause(3000, 4500);
   await ensureLoggedIn(page, /login\.yahoo|\/login/, name);
+  await closeModals(page);
 
-  await uploadPhotos(page, '写真', files.slice(0, p.max_photos), { buttonTexts: ['画像を追加する'] });
+  const use = files.slice(0, p.max_photos);
+  await addPhotos(page, use);
+  await pause(4000 + use.length * 1500, 6000 + use.length * 1500);
   if (files.length > p.max_photos) notes.push(`写真は${p.max_photos}枚まで（残り${files.length - p.max_photos}枚は入れていません）`);
+  await closeModals(page);
 
   await fillField(page, '商品名', ['input[placeholder="商品名を入力してください（必須）"]'], item.title);
+  await closeModals(page);
   await fillField(page, '説明文', ['textarea[placeholder]'], item.description);
+  await closeModals(page);
 
-  // カテゴリ：1つ目の「選択してください（必須）」
+  // カテゴリ：1つ目の「選択してください（必須）」→ 一覧から選ぶ
   try {
-    const open = await byText(page, 'div, button, span, p', REQUIRED);
-    if (!open) throw new StepError('カテゴリ', '選ぶ場所が見つかりません');
-    const before = await page.getByText(REQUIRED, { exact: true }).count();
-    await open.click();
+    const before = new Set(await visibleLiTexts(page));
+    const cnt = await requiredCount(page);
+    if (!(await openRequired(page))) throw new StepError('カテゴリ', '選ぶ場所が見つかりません');
     await pause(1500, 2200);
-    const r = await walkTree(page, item.category, () => modalOptions(page),
-      async () => (await page.getByText(REQUIRED, { exact: true }).count()) < before
-        && !(await page.locator('[role="dialog"]').isVisible().catch(() => false)));
+    const r = await walkTree(page, item.category, () => newOptions(page, before),
+      async () => (await requiredCount(page)) < cnt, { maxDepth: 6 });
     if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
     await page.keyboard.press('Escape').catch(() => {});
   }
+  await closeModals(page);
 
-  // ブランド：入力して候補から選ぶ
+  // ブランド：入力欄がある時だけ（カテゴリによって出る）
   try {
-    const box = await firstVisible(page, ['input[placeholder="ブランドを入力して選択（任意）"]'], 4000);
-    if (!box) throw new StepError('ブランド', '入力欄が見つかりません');
-    await box.fill(item.brand);
-    await pause(2000, 2800);
-    const opts = await page.locator('[role="listbox"] li, [role="option"], ul li').all();
-    const vis = [];
-    for (const o of opts) if (await o.isVisible().catch(() => false)) vis.push(o);
-    const texts = await Promise.all(vis.map((o) => o.innerText().catch(() => '')));
-    const i = bestMatch(item.brand, texts);
-    if (i < 0) throw new StepError('ブランド', `「${item.brand}」が候補にありません`);
-    await vis[i].click();
-    await pause(800, 1500);
+    const box = await firstVisible(page, ['input[placeholder*="ブランド"]'], 3000);
+    if (box) {
+      const before = new Set(await visibleLiTexts(page));
+      await box.fill(item.brand);
+      await pause(2000, 2800);
+      const vis = await newOptions(page, before);
+      const texts = await Promise.all(vis.map((o) => o.innerText().catch(() => '')));
+      const i = bestMatch(item.brand, texts);
+      if (i < 0) throw new StepError('ブランド', `「${item.brand}」が候補にありません`);
+      await vis[i].click();
+      await pause(800, 1500);
+    }
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
   }
+  await closeModals(page);
 
   // 商品の状態：残った「選択してください（必須）」→ 同じ表記を選ぶ
-  {
-    const open = await byText(page, 'div, button, span, p', REQUIRED);
-    if (!open) throw new StepError('商品の状態', '選ぶ場所が見つかりません');
-    await open.click();
+  try {
+    const before = new Set(await visibleLiTexts(page));
+    if (!(await openRequired(page))) throw new StepError('商品の状態', '選ぶ場所が見つかりません');
     await pause(1200, 2000);
-    const opt = await byText(page, '[role="dialog"] li, [role="dialog"] p, li, p', item.condition);
-    if (!opt) throw new StepError('商品の状態', `「${item.condition}」が見つかりません`);
-    await opt.click();
+    const opts = await newOptions(page, before);
+    const texts = await Promise.all(opts.map((o) => o.innerText().then((t) => t.trim().split('\n')[0]).catch(() => '')));
+    const i = bestMatch(item.condition, texts);
+    if (i < 0) throw new StepError('商品の状態', `「${item.condition}」が見つかりません`);
+    await opts[i].click();
     await pause(1000, 1600);
+  } catch (e) {
+    notes.push(`要確認 ${e.message}`);
+    await page.keyboard.press('Escape').catch(() => {});
   }
+  await closeModals(page);
+
+  // 配送：おてがる配送・1〜2日・愛知県（最初からそうなっていれば触らない）
+  try {
+    const d = page.locator('select[name="timeToShip"]');
+    if (await d.count() && (await d.inputValue()) !== 'ONE_TO_TWO_DAYS') await d.selectOption('ONE_TO_TWO_DAYS');
+    const a = page.locator('select[name="prefectures"]');
+    if (await a.count() && (await a.inputValue()) !== 'AICHI') await a.selectOption('AICHI');
+  } catch (e) { notes.push(`要確認 発送の日数・地域：${e.message}`); }
 
   await fillField(page, '販売価格', ['input[type="tel"]'], p.price);
 
   await clickDraftButton(page, '下書き保存');
-  await page.waitForURL(/paypayfleamarket\.yahoo\.co\.jp\/sell/, { timeout: 30000 }).catch(() => {
-    throw new StepError('下書き保存', '保存できたか確認できませんでした（画面が変わりません）');
+  await page.waitForURL((u) => !/\/item\/add/.test(String(u)), { timeout: 30000 }).catch(async () => {
+    const err = await page.evaluate(() => [...document.querySelectorAll('[role="alert"], [class*="rror"]')]
+      .map((e) => (e.innerText || '').trim()).filter((t) => t && t.length < 80).slice(0, 4).join('／')).catch(() => '');
+    throw new StepError('下書き保存', `保存できたか確認できませんでした（画面が変わりません${err ? '：' + err : ''}）`);
   });
 }
 

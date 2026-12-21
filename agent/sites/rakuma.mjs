@@ -2,7 +2,7 @@
 // 入力欄の名前と状態の番号は、これまでのスキル（flea-market-sheet-listing）で確かめたもの
 
 import {
-  ensureLoggedIn, fillField, chooseSelect, uploadPhotos, walkTree, clickDraftButton,
+  ensureLoggedIn, fillField, chooseSelect, walkTree, clickDraftButton,
   pause, firstVisible, byText, bestMatch, StepError,
 } from './common.mjs';
 
@@ -13,62 +13,71 @@ const STATUS = {
   '新品、未使用': 5, '未使用に近い': 4, '目立った傷や汚れなし': 6, 'やや傷や汚れあり': 3, '傷や汚れあり': 2, '全体的に状態が悪い': 1,
 };
 
-async function noneButtons(page) {
-  const all = await page.locator('button').filter({ hasText: /^\s*指定なし\s*$/ }).all();
+// 「カテゴリ」「ブランド」の見出しのすぐ後ろのボタン（最初は「指定なし」と書いてある）
+const pickerButton = (page, label) => page.locator(`xpath=//label[normalize-space()="${label}"]/following::button[1]`).first();
+
+async function dialogButtons(page) {
+  const dlg = page.locator('[role="dialog"], [aria-modal="true"], .chakra-modal__content').last();
+  const scope = (await dlg.count()) ? dlg : page;
   const vis = [];
-  for (const b of all) if (await b.isVisible().catch(() => false)) vis.push(b);
+  for (const a of await scope.locator('button, [role="button"], li[role="option"]').all()) {
+    const t = (await a.innerText().catch(() => '')).trim();
+    if (!t || /^(指定なし|閉じる|戻る|キャンセル|×)$/.test(t)) continue;
+    if (await a.isVisible().catch(() => false)) vis.push(a);
+  }
   return vis;
 }
+const dialogOpen = (page) => page.locator('[role="dialog"], [aria-modal="true"]').first().isVisible().catch(() => false);
 
 export async function createDraft(page, item, p, files, notes) {
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
-  await pause(2500, 4000);
+  await pause(3000, 4500);
   await ensureLoggedIn(page, /login|signin|accounts\.rakuten/, name);
 
-  await uploadPhotos(page, '写真', files.slice(0, p.max_photos), { buttonTexts: ['画像を選択する'] });
+  // 写真：見えない入れ口（aria-label="画像を選択する"）へ直接入れる
+  {
+    const input = page.locator('input[type="file"][aria-label="画像を選択する"], input[type="file"]').first();
+    await input.waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
+    if (!(await input.count())) throw new StepError('写真', '写真を入れる場所が見つかりません');
+    await input.setInputFiles(files.slice(0, p.max_photos));
+    await pause(4000 + Math.min(files.length, p.max_photos) * 1200, 6000 + Math.min(files.length, p.max_photos) * 1200);
+  }
 
-  await fillField(page, '商品名', ['input[name="itemName"]'], [...item.title].slice(0, 40).join(''));
+  await fillField(page, '商品名', ['input[name="itemName"]'], [...item.title].slice(0, 65).join(''));
   await fillField(page, '説明文', ['textarea[name="detail"]'], item.description);
 
-  // カテゴリ：1つ目の「指定なし」を押すと一覧が開く
+  // カテゴリ：見出し「カテゴリ」の横の「指定なし」を押すと一覧が開く
   try {
-    const btns = await noneButtons(page);
-    if (!btns.length) throw new StepError('カテゴリ', '「指定なし」ボタンが見つかりません');
-    await btns[0].click();
-    await pause(1200, 2000);
-    const before = btns.length;
-    const r = await walkTree(page, item.category,
-      async () => {
-        const dlg = page.locator('[role="dialog"], .chakra-modal__content').last();
-        const scope = (await dlg.count()) ? dlg : page;
-        const all = await scope.locator('button, [role="button"], li').all();
-        const vis = [];
-        for (const a of all) {
-          const t = (await a.innerText().catch(() => '')).trim();
-          if (t && t !== '指定なし' && (await a.isVisible().catch(() => false))) vis.push(a);
-        }
-        return vis;
-      },
-      async () => (await noneButtons(page)).length < before && !(await page.locator('[role="dialog"]').isVisible().catch(() => false)));
+    const btn = pickerButton(page, 'カテゴリ');
+    if (!(await btn.isVisible().catch(() => false))) throw new StepError('カテゴリ', '選ぶボタンが見つかりません');
+    await btn.scrollIntoViewIfNeeded().catch(() => {});
+    await btn.click();
+    await pause(1500, 2500);
+    if (!(await dialogOpen(page))) throw new StepError('カテゴリ', '一覧が開きませんでした');
+    const r = await walkTree(page, item.category, () => dialogButtons(page),
+      async () => !(await dialogOpen(page)), { maxDepth: 6 });
     if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
+    const shown = (await btn.innerText().catch(() => '')).trim();
+    if (!shown || shown === '指定なし') throw new StepError('カテゴリ', '選んだのに「指定なし」のままです');
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
     await page.keyboard.press('Escape').catch(() => {});
+    await pause(500, 900);
   }
 
-  // ブランド：残った「指定なし」→ 検索
+  // ブランド：見出し「ブランド」の横 → 検索して選ぶ
   try {
-    const btns = await noneButtons(page);
-    if (!btns.length) throw new StepError('ブランド', '「指定なし」ボタンが見つかりません');
-    await btns[btns.length - 1].click();
+    const btn = pickerButton(page, 'ブランド');
+    if (!(await btn.isVisible().catch(() => false))) throw new StepError('ブランド', '選ぶボタンが見つかりません');
+    await btn.scrollIntoViewIfNeeded().catch(() => {});
+    await btn.click();
     await pause(1200, 2000);
-    const box = await firstVisible(page, ['input[placeholder="ブランド名で検索"]'], 5000);
+    const box = await firstVisible(page, ['input[placeholder="ブランド名で検索"]', '[role="dialog"] input'], 5000);
     if (!box) throw new StepError('ブランド', '検索欄が見つかりません');
     await box.fill(item.brand);
-    await pause(1500, 2500);
-    const scope = page.locator('.css-1c4l09m').last();
-    const opts = await ((await scope.count()) ? scope : page.locator('[role="dialog"]').last()).locator('button').all();
+    await pause(2000, 3000);
+    const opts = await dialogButtons(page);
     const texts = await Promise.all(opts.map((o) => o.innerText().catch(() => '')));
     const i = bestMatch(item.brand, texts);
     if (i < 0) throw new StepError('ブランド', `「${item.brand}」が候補にありません`);
@@ -77,6 +86,7 @@ export async function createDraft(page, item, p, files, notes) {
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
     await page.keyboard.press('Escape').catch(() => {});
+    await pause(500, 900);
   }
 
   await chooseSelect(page, '商品の状態', ['select[name="status"]'], { value: STATUS[item.condition] ?? 6 });
@@ -84,19 +94,20 @@ export async function createDraft(page, item, p, files, notes) {
   if ((await page.locator('select[name="carriage"]').inputValue().catch(() => '')) !== '1') {
     await chooseSelect(page, '配送料の負担', ['select[name="carriage"]'], { value: 1 });       // 送料込み
   }
+  // 配送方法：最初から「かんたんラクマパック」になっているかを確かめるだけ
+  const method = await byText(page, 'button', p.shipping.method, { exact: false });
+  if (!method) notes.push(`要確認 配送方法が「${p.shipping.method}」になっていません`);
   await chooseSelect(page, '発送日の目安', ['select[name="deliveryDate"]'], { value: 1 });   // 1〜2日
   await chooseSelect(page, '発送元の地域', ['select[name="deliveryArea"]'], { value: 23 });  // 愛知県
   try { await chooseSelect(page, '購入申請', ['select[name="requestRequired"]'], { value: 0 }); } catch { /* ない時はそのまま */ }
-  // 配送方法：かんたんラクマパック（選べる時だけ）
-  try {
-    await chooseSelect(page, '配送方法', [page.locator('select').filter({ has: page.locator('option', { hasText: p.shipping.method }) })], { label: p.shipping.method });
-  } catch { notes.push(`要確認 配送方法（${p.shipping.method}）を選べませんでした`); }
 
   await fillField(page, '販売価格', ['input[name="sellPrice"]'], p.price);
 
   await clickDraftButton(page, '下書き保存');
-  await page.waitForURL(/\/draft/, { timeout: 30000 }).catch(() => {
-    throw new StepError('下書き保存', '保存できたか確認できませんでした（画面が変わりません）');
+  await page.waitForURL((u) => !/\/item\/new/.test(String(u)), { timeout: 30000 }).catch(async () => {
+    const err = await page.evaluate(() => [...document.querySelectorAll('[role="alert"], [class*="rror"]')]
+      .map((e) => (e.innerText || '').trim()).filter((t) => t && t.length < 80).slice(0, 4).join('／')).catch(() => '');
+    throw new StepError('下書き保存', `保存できたか確認できませんでした（画面が変わりません${err ? '：' + err : ''}）`);
   });
 }
 

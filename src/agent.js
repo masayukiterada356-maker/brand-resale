@@ -24,7 +24,10 @@ async function queue(url, env) {
   const limit = Math.min(Number(url.searchParams.get('limit')) || 5, 20);
   // 下書き作りを一時的に止める（本物の画面に合わせて直している間など）
   const paused = await env.DB.prepare("SELECT value FROM settings WHERE key = 'drafts_paused'").first();
-  if (paused?.value === '1') return json({ items: [], paused: true });
+  // test=1：1件だけの確認（止めていても動かす・3回失敗したものもやり直す）。platform= でフリマを1つに絞る
+  const test = url.searchParams.get('test') === '1';
+  const only = url.searchParams.get('platform');
+  if (paused?.value === '1' && !test) return json({ items: [], paused: true });
   const { results } = await env.DB.prepare(`SELECT i.id, i.mgmt_no, i.brand, i.thumb_version, i.thumb_photo_id,
         l.title, l.description, l.condition, l.target, l.category, l.price,
         (SELECT group_concat(d.platform || ':' || d.status || ':' || d.attempts) FROM listing_drafts d WHERE d.item_id = i.id) AS done
@@ -38,7 +41,8 @@ async function queue(url, env) {
     const state = Object.fromEntries((r.done || '').split(',').filter(Boolean).map((x) => {
       const [p, s, a] = x.split(':'); return [p, { status: s, attempts: Number(a) }];
     }));
-    const todo = PLATFORMS.filter((p) => !state[p] || (state[p].status === 'error' && state[p].attempts < MAX_ATTEMPTS));
+    const todo = PLATFORMS.filter((p) => (!only || p === only)
+      && (!state[p] || (state[p].status === 'error' && (test || state[p].attempts < MAX_ATTEMPTS))));
     if (!todo.length) continue;
 
     const { results: photos } = await env.DB

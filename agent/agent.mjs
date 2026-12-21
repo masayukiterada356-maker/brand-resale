@@ -160,11 +160,11 @@ async function cmdCheck(cfg) {
   await ctx.close();
 }
 
-async function cmdRun(cfg) {
+async function cmdRun(cfg, { test = false, platform = '' } = {}) {
   const app = new App(cfg);
-  if (!(await waitForNetwork(app, Date.now() + 4 * 3600e3))) return;
-  const items = await app.queue(cfg.maxItemsPerRun);
-  if (!items.length) { log('下書きを作る商品はありません'); return; }
+  if (!test && !(await waitForNetwork(app, Date.now() + 4 * 3600e3))) return;
+  const items = await app.queue(test ? 1 : cfg.maxItemsPerRun, { test, platform });
+  if (!items.length) { log(test ? '確認に使える商品がありません（アプリで「確認して保存」した商品がない、または全部できています）' : '下書きを作る商品はありません'); return; }
   log(`${items.length}点の下書きを作ります`);
 
   const ctx = await openBrowser(cfg);
@@ -178,7 +178,7 @@ async function cmdRun(cfg) {
       log(`  写真 ${files.length}枚を用意しました`);
 
       for (const p of item.platforms) {
-        if (!cfg.platforms.includes(p.platform)) continue;
+        if (!test && !cfg.platforms.includes(p.platform)) continue;
         const site = SITES[p.platform];
         const notes = [];
         try {
@@ -637,6 +637,12 @@ try {
   else if (cmd === 'listings') await cmdListings(cfg);
   else if (cmd === 'price-test') await cmdPriceTest(cfg);
   else if (cmd === 'inspect') await cmdInspect(cfg);
+  else if (cmd === 'draft-test') {
+    // 1件・1つのフリマだけ下書きを作って確かめる（例：npm run draft-test -- mercari）
+    const platform = process.argv[3];
+    if (!SITES[platform]) { log('フリマの名前を付けてください：mercari / rakuma / yahoo（例：npm run draft-test -- mercari）'); }
+    else await cmdRun(cfg, { test: true, platform });
+  }
   else await cmdRun(cfg);
 } catch (e) {
   log('止まりました：', e.message);

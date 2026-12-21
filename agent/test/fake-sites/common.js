@@ -8,3 +8,6 @@ window.FAKE = {
   brands: ['GUCCI', 'HERMES', 'LOUIS VUITTON', 'TIFFANY', 'VALEXTRA', 'POLENE', 'PIERRE HARDY', 'BALENCIAGA'],
   post(host, data) { return fetch(location.origin + '/__save', { method: 'POST', body: JSON.stringify(data) }); },
 };
+
+// メルカリ・ヤフーフリマは一番上に「ファッション」などがある
+window.FAKE.tree2 = { 'ベビー・キッズ': { 'おもちゃ': ['その他'] }, 'ファッション': window.FAKE.tree, '本・雑誌・漫画': { '本': ['その他'] } };

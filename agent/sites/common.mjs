@@ -65,7 +65,7 @@ export async function uploadPhotos(page, step, files, { buttonTexts = [], perPho
 // 階層になった一覧を、言葉の近いものから順にクリックしていく（カテゴリ選び）
 // getOptions: () => 画面に出ている選択肢（Locator）の配列
 // isDone: () => 選び終わったか
-export async function walkTree(page, path, getOptions, isDone, { maxDepth = 5 } = {}) {
+export async function walkTree(page, path, getOptions, isDone, { maxDepth = 5, fallbacks = ['ファッション', 'その他'] } = {}) {
   const chosen = [];
   let k = 0;
   for (let depth = 0; depth < maxDepth; depth++) {
@@ -75,11 +75,12 @@ export async function walkTree(page, path, getOptions, isDone, { maxDepth = 5 } 
     const texts = await Promise.all(opts.map((o) => o.innerText().then((t) => t.trim().split('\n')[0]).catch(() => '')));
     let idx = -1;
     // まだ使っていない言葉から順に探す（1段目で使わなかった言葉が次で当たることもある）
-    while (k < path.length && idx < 0) {
-      idx = bestMatch(path[k], texts);
-      k++;
+    for (let j = k; j < path.length && idx < 0; j++) {
+      idx = bestMatch(path[j], texts);
+      if (idx >= 0) k = j + 1;
     }
-    if (idx < 0) idx = bestMatch('その他', texts);
+    // 当たらない時：一番上の段は「ファッション」、それ以外は「その他」（言葉は使わずに次の段へ）
+    for (const f of fallbacks) if (idx < 0) idx = bestMatch(f, texts);
     if (idx < 0) break;
     chosen.push(texts[idx]);
     await opts[idx].scrollIntoViewIfNeeded();
