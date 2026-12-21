@@ -5,7 +5,7 @@ import {
   ensureLoggedIn, fillField, walkTree, clickDraftButton,
   pause, firstVisible, byText, bestMatch, StepError,
 } from './common.mjs';
-import { norm } from '../lib/util.mjs';
+import { norm, log } from '../lib/util.mjs';
 
 export const name = 'ヤフーフリマ';
 export const URL = 'https://paypayfleamarket-sec.yahoo.co.jp/item/add?from=sellTop';
@@ -52,7 +52,12 @@ async function openRequired(page) {
   // 一番内側（一番最後に見つかったもの）より、最初の行を押す
   for (let i = 0; i < n; i++) {
     const e = loc.nth(i);
-    if (await e.isVisible().catch(() => false)) { await e.scrollIntoViewIfNeeded().catch(() => {}); await e.click(); return true; }
+    if (await e.isVisible().catch(() => false)) {
+      await e.scrollIntoViewIfNeeded().catch(() => {});
+      // 何かがかぶって押せない時は、その要素に直接「押した」と伝える
+      await e.click({ timeout: 5000 }).catch(() => e.dispatchEvent('click'));
+      return true;
+    }
   }
   return false;
 }
@@ -96,17 +101,21 @@ async function addPhotos(page, files) {
 async function pickSuggestedCategory(page, path) {
   const title = page.getByText('カテゴリはこちらですか', { exact: false }).first();
   if (!(await title.isVisible().catch(() => false))) return null;
-  // 候補の行に目印を付ける（「ファッション > … > トートバッグ」が1つだけ入っている一番大きな要素）
+  // 候補の行に目印を付ける。行の中の「>」は絵（アイコン）のこともあるので、文字の「>」には頼らない
+  //   見出し（こちらですか）と「他のカテゴリから選ぶ」を除いた中で、文字のある兄弟が2つ以上並んでいる一番外側の要素＝候補の行
   const rows = await page.evaluate(() => {
-    const h = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && /カテゴリはこちらですか/.test(e.textContent || ''));
-    let box = h;
+    const bad = /こちらですか|他のカテゴリ/;
+    const shown = (e) => e.getClientRects().length > 0 && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(e.tagName);
+    const all = [...document.querySelectorAll('body *')].filter((e) => shown(e) && (e.innerText || '').includes('カテゴリはこちらですか'));
+    let box = all[all.length - 1];
     while (box && !/他のカテゴリから選ぶ/.test(box.innerText || '')) box = box.parentElement;
     if (!box) return [];
-    const paths = (t) => (t || '').split('\n').filter((l) => />/.test(l)).length;
+    const ok = (e) => !!e && shown(e) && !!(e.innerText || '').trim() && !bad.test(e.innerText || '');
+    const q = (e) => ok(e) && e !== box && !!e.parentElement && [...e.parentElement.children].filter(ok).length >= 2;
     const out = [];
     document.querySelectorAll('[data-agent-sug]').forEach((e) => e.removeAttribute('data-agent-sug'));
     for (const e of box.querySelectorAll('*')) {
-      if (paths(e.innerText) !== 1 || paths(e.parentElement?.innerText) === 1) continue;
+      if (!q(e) || (box.contains(e.parentElement) && e.parentElement !== box && q(e.parentElement))) continue;
       e.setAttribute('data-agent-sug', String(out.length));
       out.push((e.innerText || '').trim().replace(/\s*\n\s*/g, ' ／ '));
     }
@@ -123,9 +132,11 @@ async function pickSuggestedCategory(page, path) {
     if (/メンズ/.test(top) && !words.some((w) => w.includes('メンズ'))) sc -= 3; // レディースの物をメンズにしない
     if (sc > score) { score = sc; best = i; }
   });
+  log(`  ヤフー：カテゴリの候補 ${rows.length}件 ${rows.slice(0, 5).join(' | ')}`);
   if (best >= 0 && score >= Math.min(3, words.length)) {
-    await page.locator(`[data-agent-sug="${best}"]`).click();
-    return rows[best].split(' ／ ')[0];
+    const row = page.locator(`[data-agent-sug="${best}"]`);
+    await row.click({ timeout: 5000 }).catch(() => row.dispatchEvent('click'));
+    return rows[best];
   }
   const other = await byText(page, 'button, a, [role="button"]', '他のカテゴリから選ぶ', { exact: false });
   if (other) { await other.click(); await pause(1500, 2200); }
@@ -133,6 +144,8 @@ async function pickSuggestedCategory(page, path) {
 }
 
 export async function createDraft(page, item, p, files, notes) {
+  const t0 = Date.now();
+  const lap = (what) => log(`  ヤフー：${what}（${Math.round((Date.now() - t0) / 1000)}秒）`);
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
   await pause(3000, 4500);
   await ensureLoggedIn(page, /login\.yahoo|\/login/, name);
@@ -140,6 +153,7 @@ export async function createDraft(page, item, p, files, notes) {
 
   const use = files.slice(0, p.max_photos);
   await addPhotos(page, use);
+  lap('写真を入れました');
   await pause(4000 + use.length * 1500, 6000 + use.length * 1500);
   if (files.length > p.max_photos) notes.push(`写真は${p.max_photos}枚まで（残り${files.length - p.max_photos}枚は入れていません）`);
   await closeModals(page);
@@ -147,6 +161,7 @@ export async function createDraft(page, item, p, files, notes) {
   await fillField(page, '商品名', ['input[placeholder="商品名を入力してください（必須）"]'], item.title);
   await closeModals(page);
   await fillField(page, '説明文', ['textarea[placeholder]'], item.description);
+  lap('商品名と説明文を入れました');
   await closeModals(page);
 
   // カテゴリ：1つ目の「選択してください（必須）」→ 一覧から選ぶ
@@ -178,6 +193,7 @@ export async function createDraft(page, item, p, files, notes) {
   }
   await closeModals(page);
 
+  lap('カテゴリが終わりました');
   // ブランド：入力欄がある時だけ（カテゴリによって出る）
   try {
     const box = await firstVisible(page, ['input[placeholder*="ブランド"]'], 3000);
@@ -214,6 +230,7 @@ export async function createDraft(page, item, p, files, notes) {
   }
   await closeModals(page);
 
+  lap('商品の状態が終わりました');
   // 配送：おてがる配送・1〜2日・愛知県（最初からそうなっていれば触らない）
   try {
     const d = page.locator('select[name="timeToShip"]');
