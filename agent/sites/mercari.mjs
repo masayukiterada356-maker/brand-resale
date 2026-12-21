@@ -79,7 +79,8 @@ export async function createDraft(page, item, p, files, notes) {
 
   // ブランド（カテゴリによっては出てこない）
   try {
-    if (await openPicker(page, null, '/sell/brands')) {
+    if (!(await openPicker(page, null, '/sell/brands'))) notes.push('要確認 ブランドの欄が見つかりませんでした');
+    else {
       const box = await firstVisible(page, ['input[type="search"]', 'input[placeholder*="ブランド"]', 'main input[type="text"]', 'input[type="text"]'], 5000);
       if (!box) throw new StepError('ブランド', '検索欄が見つかりません');
       await box.fill(item.brand);

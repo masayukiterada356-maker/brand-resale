@@ -15,7 +15,7 @@ export function norm(s) {
   return String(s ?? '')
     .normalize('NFKC')
     .toLowerCase()
-    .replace(/[\s・/／、,()（）「」]/g, '');
+    .replace(/[\s・/／、,()（）「」'’‘`´.．&＆-]/g, '');
 }
 
 // 候補の中から、目当ての言葉に一番近いものを選ぶ（完全一致→含む→共通の文字数）
