@@ -46,6 +46,22 @@ async function closeModals(page) {
   }
 }
 
+// 画面にかぶっている物（固定表示の大きな部分）の文字：失敗した時に何が出ていたかを記録するため
+async function coverText(page) {
+  return page.evaluate(() => {
+    const out = [];
+    for (const e of document.querySelectorAll('body *')) {
+      const st = getComputedStyle(e);
+      if (st.position !== 'fixed' || !e.getClientRects().length) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width * r.height < 60000) continue;
+      const t = (e.innerText || '').trim().replace(/\s+/g, ' ');
+      if (t) out.push(t.slice(0, 120));
+    }
+    return out.slice(0, 2).join(' ｜ ');
+  }).catch(() => '');
+}
+
 async function openRequired(page) {
   const loc = page.locator('div, button, span, p').filter({ hasText: new RegExp(`^\\s*${REQUIRED.replace(/[()（）]/g, '.')}\\s*>?\\s*$`) });
   const n = await loc.count();
@@ -187,7 +203,8 @@ export async function createDraft(page, item, p, files, notes) {
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
     if (e) {
-      notes.push(`要確認 ${e.message}`);
+      const cov = await coverText(page);
+      notes.push(`要確認 ${e.message}${cov ? `（かぶっていた画面：${cov}）` : ''}`);
       await page.keyboard.press('Escape').catch(() => {});
     }
   }

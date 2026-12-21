@@ -67,6 +67,8 @@ async function openBrowser(cfg) {
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${cfg.profileDir}`,
     '--no-first-run', '--no-default-browser-check', '--start-maximized', '--lang=ja',
+    // 画面が後ろに隠れていても遅くしない（Chromeは隠れた画面の動きを止めて節電するため、操作が何分もかかる）
+    '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
     ...(process.env.AGENT_HEADLESS === '1' ? ['--headless=new'] : []),
     // Linuxの管理者（root）で動かす時だけ必要（テスト用の環境）。WindowsのPCでは付けない
     ...(process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : []),
