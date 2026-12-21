@@ -7,7 +7,7 @@ import { handleStopAgent } from './stops.js';
 import STATIC from './static-files.js';
 
 const PLATFORMS = ['mercari', 'rakuma', 'yahoo'];
-const MAX_PHOTOS = { mercari: 20, rakuma: 20, yahoo: 10 };
+const MAX_PHOTOS = { mercari: 20, rakuma: 20, yahoo: 20 };
 const MAX_ATTEMPTS = 3;
 
 const json = (data, status = 200) =>
