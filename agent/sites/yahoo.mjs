@@ -105,7 +105,7 @@ export async function createDraft(page, item, p, files, notes) {
     await pause(1500, 2200);
     const r = await walkTree(page, item.category, () => newOptions(page, before),
       async () => (await requiredCount(page)) < cnt, { maxDepth: 6 });
-    if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
+    if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}／最後に出ていた選択肢：${(r.seen || []).join('、')}）`);
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);

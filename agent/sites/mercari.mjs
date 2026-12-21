@@ -69,7 +69,7 @@ export async function createDraft(page, item, p, files, notes) {
         return vis;
       },
       async () => onCreate(page), { maxDepth: 6 });
-    if (!r.ok || !r.chosen.length) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
+    if (!r.ok || !r.chosen.length) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}／最後に出ていた選択肢：${(r.seen || []).join('、')}）`);
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);

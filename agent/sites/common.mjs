@@ -67,12 +67,16 @@ export async function uploadPhotos(page, step, files, { buttonTexts = [], perPho
 // isDone: () => 選び終わったか
 export async function walkTree(page, path, getOptions, isDone, { maxDepth = 5, fallbacks = ['ファッション', 'その他'] } = {}) {
   const chosen = [];
+  let lastTexts = [];
   let k = 0;
   for (let depth = 0; depth < maxDepth; depth++) {
     if (await isDone()) return { ok: true, chosen };
     const opts = await getOptions();
     if (!opts.length) break;
     const texts = await Promise.all(opts.map((o) => o.innerText().then((t) => t.trim().split('\n')[0]).catch(() => '')));
+    // もう選んだ言葉（上の段の名前や「戻る」の見出し）は選ばない
+    chosen.forEach((c) => texts.forEach((t, j) => { if (t === c && !/その他/.test(c)) texts[j] = ''; }));
+    lastTexts = texts.filter(Boolean);
     let idx = -1;
     // まだ使っていない言葉から順に探す（1段目で使わなかった言葉が次で当たることもある）
     for (let j = k; j < path.length && idx < 0; j++) {
@@ -87,7 +91,7 @@ export async function walkTree(page, path, getOptions, isDone, { maxDepth = 5, f
     await opts[idx].click();
     await pause(1200, 2200);
   }
-  return { ok: await isDone(), chosen };
+  return { ok: await isDone(), chosen, seen: lastTexts.slice(0, 20) };
 }
 
 export async function clickDraftButton(page, step) {

@@ -20,7 +20,7 @@ async function dialogButtons(page) {
   const dlg = page.locator('[role="dialog"], [aria-modal="true"], .chakra-modal__content').last();
   const scope = (await dlg.count()) ? dlg : page;
   const vis = [];
-  for (const a of await scope.locator('button, [role="button"], li[role="option"]').all()) {
+  for (const a of await scope.locator('button, a, li, [role="button"], [role="option"], [role="menuitem"]').all()) {
     const t = (await a.innerText().catch(() => '')).trim();
     if (!t || /^(指定なし|閉じる|戻る|キャンセル|×)$/.test(t)) continue;
     if (await a.isVisible().catch(() => false)) vis.push(a);
@@ -56,7 +56,7 @@ export async function createDraft(page, item, p, files, notes) {
     if (!(await dialogOpen(page))) throw new StepError('カテゴリ', '一覧が開きませんでした');
     const r = await walkTree(page, item.category, () => dialogButtons(page),
       async () => !(await dialogOpen(page)), { maxDepth: 6 });
-    if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}）`);
+    if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}／最後に出ていた選択肢：${(r.seen || []).join('、')}）`);
     const shown = (await btn.innerText().catch(() => '')).trim();
     if (!shown || shown === '指定なし') throw new StepError('カテゴリ', '選んだのに「指定なし」のままです');
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);

@@ -24,8 +24,12 @@ export function bestMatch(target, options) {
   if (!t || !options.length) return -1;
   let i = options.findIndex((o) => norm(o) === t);
   if (i >= 0) return i;
-  i = options.findIndex((o) => norm(o).includes(t) || (norm(o).length >= 2 && t.includes(norm(o))));
+  // 「候補が目当てを含む」を先に。「目当てが候補を含む」（トートバッグ ⊃ バッグ）は後回しにして、長い候補を選ぶ
+  i = options.findIndex((o) => norm(o).includes(t));
   if (i >= 0) return i;
+  let longest = -1;
+  options.forEach((o, k) => { const n = norm(o); if (n.length >= 2 && t.includes(n) && (longest < 0 || n.length > norm(options[longest]).length)) longest = k; });
+  if (longest >= 0) return longest;
   let best = -1;
   let score = 0;
   options.forEach((o, k) => {
