@@ -15,7 +15,8 @@ export async function fillField(page, step, selectors, value) {
   const el = await firstVisible(page, selectors);
   if (!el) throw new StepError(step, '入力欄が見つかりません');
   await el.scrollIntoViewIfNeeded();
-  await el.click();
+  // 画面の下に固定された帯などがかぶって押せない時は、押さずに入力欄を選んで入れる
+  await el.click({ timeout: 5000 }).catch(() => el.focus());
   await el.fill('');
   await el.fill(String(value));
   await pause(300, 800);

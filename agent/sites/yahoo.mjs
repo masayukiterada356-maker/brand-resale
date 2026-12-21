@@ -5,6 +5,7 @@ import {
   ensureLoggedIn, fillField, walkTree, clickDraftButton,
   pause, firstVisible, byText, bestMatch, StepError,
 } from './common.mjs';
+import { norm } from '../lib/util.mjs';
 
 export const name = 'ヤフーフリマ';
 export const URL = 'https://paypayfleamarket-sec.yahoo.co.jp/item/add?from=sellTop';
@@ -17,14 +18,21 @@ async function visibleLiTexts(page) {
     .filter((e) => e.offsetWidth || e.offsetHeight || e.getClientRects().length)
     .map((e) => (e.innerText || '').trim()));
 }
+// 開く前になかった、見えている <li> に目印を付けて返す（1つずつ調べると遅いので、まとめて調べる）
 async function newOptions(page, before) {
-  const vis = [];
-  for (const li of await page.locator('li').all()) {
-    const t = (await li.innerText().catch(() => '')).trim();
-    if (!t || before.has(t) || /^(カテゴリ一覧|戻る|閉じる)$/.test(t)) continue;
-    if (await li.isVisible().catch(() => false)) vis.push(li);
-  }
-  return vis;
+  const n = await page.evaluate((seen) => {
+    const skip = new Set(seen);
+    document.querySelectorAll('li[data-agent-opt]').forEach((e) => e.removeAttribute('data-agent-opt'));
+    let k = 0;
+    for (const e of document.querySelectorAll('li')) {
+      if (!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)) continue;
+      const t = (e.innerText || '').trim();
+      if (!t || skip.has(t) || /^(カテゴリ一覧|戻る|閉じる)$/.test(t)) continue;
+      e.setAttribute('data-agent-opt', String(k++));
+    }
+    return k;
+  }, [...before]);
+  return Array.from({ length: n }, (_, i) => page.locator(`li[data-agent-opt="${i}"]`));
 }
 const requiredCount = (page) => page.locator('div, button, span, p').filter({ hasText: new RegExp(`^\\s*${REQUIRED.replace(/[()（）]/g, '.')}\\s*>?\\s*$`) }).count();
 
@@ -83,6 +91,47 @@ async function addPhotos(page, files) {
   await fc.setFiles(files);
 }
 
+// 「カテゴリはこちらですか」の候補の画面：一番合う候補を押す。合うものがなければ「他のカテゴリから選ぶ」を押す
+// 返り値：選んだ候補の文字（選ばなかった時は null）
+async function pickSuggestedCategory(page, path) {
+  const title = page.getByText('カテゴリはこちらですか', { exact: false }).first();
+  if (!(await title.isVisible().catch(() => false))) return null;
+  // 候補の行に目印を付ける（「ファッション > … > トートバッグ」が1つだけ入っている一番大きな要素）
+  const rows = await page.evaluate(() => {
+    const h = [...document.querySelectorAll('*')].find((e) => e.children.length === 0 && /カテゴリはこちらですか/.test(e.textContent || ''));
+    let box = h;
+    while (box && !/他のカテゴリから選ぶ/.test(box.innerText || '')) box = box.parentElement;
+    if (!box) return [];
+    const paths = (t) => (t || '').split('\n').filter((l) => />/.test(l)).length;
+    const out = [];
+    document.querySelectorAll('[data-agent-sug]').forEach((e) => e.removeAttribute('data-agent-sug'));
+    for (const e of box.querySelectorAll('*')) {
+      if (paths(e.innerText) !== 1 || paths(e.parentElement?.innerText) === 1) continue;
+      e.setAttribute('data-agent-sug', String(out.length));
+      out.push((e.innerText || '').trim().replace(/\s*\n\s*/g, ' ／ '));
+    }
+    return out;
+  });
+  const words = path.map(norm).filter(Boolean);
+  const last = words[words.length - 1] || '';
+  let best = -1; let score = 0;
+  rows.forEach((t, i) => {
+    const n = norm(t);
+    const top = t.split(' ／ ')[0];
+    let sc = words.filter((w) => n.includes(w)).length;
+    if (last && n.endsWith(last)) sc += 2;      // 一番細かい分類が同じ
+    if (/メンズ/.test(top) && !words.some((w) => w.includes('メンズ'))) sc -= 3; // レディースの物をメンズにしない
+    if (sc > score) { score = sc; best = i; }
+  });
+  if (best >= 0 && score >= Math.min(3, words.length)) {
+    await page.locator(`[data-agent-sug="${best}"]`).click();
+    return rows[best].split(' ／ ')[0];
+  }
+  const other = await byText(page, 'button, a, [role="button"]', '他のカテゴリから選ぶ', { exact: false });
+  if (other) { await other.click(); await pause(1500, 2200); }
+  return null;
+}
+
 export async function createDraft(page, item, p, files, notes) {
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
   await pause(3000, 4500);
@@ -104,15 +153,28 @@ export async function createDraft(page, item, p, files, notes) {
   try {
     const before = new Set(await visibleLiTexts(page));
     const cnt = await requiredCount(page);
-    if (!(await openRequired(page))) throw new StepError('カテゴリ', '選ぶ場所が見つかりません');
-    await pause(1500, 2200);
+    // 商品名を入れると「カテゴリはこちらですか」の候補が出ることがある。合うものがあればそれを選ぶ
+    let picked = await pickSuggestedCategory(page, item.category);
+    if (!picked && (await requiredCount(page)) >= cnt) {
+      if (!(await openRequired(page))) throw new StepError('カテゴリ', '選ぶ場所が見つかりません');
+      await pause(1500, 2200);
+      picked = await pickSuggestedCategory(page, item.category);
+    }
+    if (picked) {
+      await pause(1000, 1600);
+      if ((await requiredCount(page)) >= cnt) throw new StepError('カテゴリ', `候補（${picked}）を押しましたが、選ばれませんでした`);
+      notes.push(`カテゴリ：${picked}`);
+      throw null; // 選べたので一覧はたどらない
+    }
     const r = await walkTree(page, item.category, () => newOptions(page, before),
       async () => (await requiredCount(page)) < cnt, { maxDepth: 6 });
     if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}／最後に出ていた選択肢：${(r.seen || []).join('、')}）`);
     notes.push(`カテゴリ：${r.chosen.join(' > ')}`);
   } catch (e) {
-    notes.push(`要確認 ${e.message}`);
-    await page.keyboard.press('Escape').catch(() => {});
+    if (e) {
+      notes.push(`要確認 ${e.message}`);
+      await page.keyboard.press('Escape').catch(() => {});
+    }
   }
   await closeModals(page);
 

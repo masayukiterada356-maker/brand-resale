@@ -20,7 +20,13 @@ const S = { cat: [], cond: '' };
 okb.onclick = () => dlg.innerHTML = '';
 add.onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.onchange = () => S.photos = i.files.length; i.click(); };
 nm.onchange = () => { dlg.innerHTML = '<div role="dialog">製品選択<button id="none">選択しない</button></div>'; none.onclick = () => dlg.innerHTML = ''; };
-catp.onclick = () => open([]);
+// 本物：カテゴリを押すと先に「カテゴリはこちらですか」の候補が出る
+catp.onclick = () => {
+  const sug = [['ファッション','メンズ','バッグ','トートバッグ'], ['ファッション','レディース','バッグ','ハンドバッグ']];
+  dlg.innerHTML = `<div class="sheet"><div><p>カテゴリはこちらですか</p><button id="x">×</button></div><ul>${sug.map((p, i) => `<li data-i="${i}"><p>${p.join(' > ')}</p><p>${p.at(-1)}</p></li>`).join('')}</ul><button id="other">他のカテゴリから選ぶ</button></div>`;
+  dlg.querySelectorAll('li').forEach((li) => li.onclick = () => { S.cat = sug[li.dataset.i]; S.via = 'suggest'; catp.innerHTML = `<p>${S.cat.at(-1)}</p>`; dlg.innerHTML = ''; });
+  other.onclick = () => { dlg.innerHTML = ''; open([]); };
+};
 function open(path) {
   let node = FAKE.tree2; for (const p of path) node = node[p];
   const list = Array.isArray(node) ? node : Object.keys(node);
