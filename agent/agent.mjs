@@ -539,6 +539,46 @@ async function cmdInspect(cfg) {
   log(`保存しました：${file}（このファイルを送ってください）`);
 }
 
+// ラクマのカテゴリ一覧の作りを記録する（押して開くだけ。入力も保存もしない）
+async function cmdInspectRakumaCategory(cfg) {
+  const ctx = await openBrowser(cfg);
+  const page = ctx.pages()[0] || await ctx.newPage();
+  const out = [];
+  const snap = async (label) => {
+    const html = await page.evaluate(() => {
+      const d = [...document.querySelectorAll('[role=dialog], [aria-modal=true], .chakra-modal__content')].pop();
+      if (!d) return '(一覧の画面が見つかりません)';
+      const c = d.cloneNode(true);
+      c.querySelectorAll('svg, img, path').forEach((e) => e.remove());
+      c.querySelectorAll('*').forEach((e) => { e.removeAttribute('style'); });
+      return c.outerHTML.replace(/\s+/g, ' ').slice(0, 40000);
+    });
+    out.push({ label, url: page.url(), html, shot: await screenshot(page, `rakuma_category_${out.length}`) });
+    log(`  記録しました：${label}`);
+  };
+  try {
+    await page.goto(rakuma.URL, { waitUntil: 'domcontentloaded' });
+    await sleep(8000);
+    await page.locator('xpath=//label[normalize-space()="カテゴリ"]/following::button[1]').first().click();
+    await sleep(3000);
+    await snap('開いた直後');
+    for (const t of ['レディース', 'バッグ']) {
+      const loc = page.locator('[role=dialog] *, [aria-modal=true] *').filter({ hasText: new RegExp(`^\\s*${t}\\s*$`) });
+      let clicked = false;
+      for (let i = (await loc.count()) - 1; i >= 0; i--) {
+        if (await loc.nth(i).isVisible().catch(() => false)) { await loc.nth(i).click().catch(() => {}); clicked = true; break; }
+      }
+      await sleep(3000);
+      await snap(`「${t}」を押した後${clicked ? '' : '（見つからず）'}`);
+    }
+  } finally {
+    await ctx.close();
+  }
+  const file = join(HERE, 'logs', 'rakuma-category.json');
+  await writeFile(file, JSON.stringify(out, null, 1));
+  log(`保存しました：${file}（このファイルを送ってください）`);
+}
+
 // 読むだけの確認：3つのフリマの「出品中」の一覧を読んでアプリに送る（価格や出品は何も変えない）
 async function cmdListings(cfg) {
   const release = await takeLock();
@@ -636,6 +676,7 @@ try {
   else if (cmd === 'check-stops') await cmdCheckStops(cfg);
   else if (cmd === 'listings') await cmdListings(cfg);
   else if (cmd === 'price-test') await cmdPriceTest(cfg);
+  else if (cmd === 'inspect' && process.argv[3] === 'rakuma-category') await cmdInspectRakumaCategory(cfg);
   else if (cmd === 'inspect') await cmdInspect(cfg);
   else if (cmd === 'draft-test') {
     // 1件・1つのフリマだけ下書きを作って確かめる（例：npm run draft-test -- mercari）
