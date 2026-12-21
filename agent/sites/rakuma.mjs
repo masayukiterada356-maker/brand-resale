@@ -20,13 +20,31 @@ async function dialogButtons(page) {
   const dlg = page.locator('[role="dialog"], [aria-modal="true"], .chakra-modal__content').last();
   const scope = (await dlg.count()) ? dlg : page;
   const vis = [];
-  for (const a of await scope.locator('button, a, li, [role="button"], [role="option"], [role="menuitem"]').all()) {
+  for (const a of await scope.locator('button, [role="button"], [role="option"]').all()) {
     const t = (await a.innerText().catch(() => '')).trim();
     if (!t || /^(指定なし|閉じる|戻る|キャンセル|×)$/.test(t)) continue;
     if (await a.isVisible().catch(() => false)) vis.push(a);
   }
   return vis;
 }
+
+// カテゴリの一覧は、押すと下に開いていく折りたたみ式（レディース ▼ → バッグ ▼ → トートバッグ）
+// いま一番深く開いている段の、すぐ下の項目を返す。下にさらに段がある項目は「開くボタン」、最後の段は行そのもの
+async function categoryOptions(page) {
+  const dlg = page.locator('[role="dialog"]').last();
+  const open = dlg.locator('[data-part="item"][data-state="open"]');
+  const root = (await open.count())
+    ? open.last().locator('xpath=./*[@data-part="item-content"]//*[@data-part="root"]').first()
+    : dlg.locator('[data-part="root"]').first();
+  const vis = [];
+  for (const it of await root.locator('xpath=./*[@data-part="item"]').all()) {
+    const trig = it.locator('xpath=./button[@data-part="item-trigger"]');
+    const el = (await trig.count()) ? trig.first() : it;
+    if (await el.isVisible().catch(() => false)) vis.push(el);
+  }
+  return vis;
+}
+
 const dialogOpen = (page) => page.locator('[role="dialog"], [aria-modal="true"]').first().isVisible().catch(() => false);
 
 export async function createDraft(page, item, p, files, notes) {
@@ -54,7 +72,7 @@ export async function createDraft(page, item, p, files, notes) {
     await btn.click();
     await pause(1500, 2500);
     if (!(await dialogOpen(page))) throw new StepError('カテゴリ', '一覧が開きませんでした');
-    const r = await walkTree(page, item.category, () => dialogButtons(page),
+    const r = await walkTree(page, item.category, () => categoryOptions(page),
       async () => !(await dialogOpen(page)), { maxDepth: 6 });
     if (!r.ok) throw new StepError('カテゴリ', `最後まで選べませんでした（${r.chosen.join(' > ')}／最後に出ていた選択肢：${(r.seen || []).join('、')}）`);
     const shown = (await btn.innerText().catch(() => '')).trim();

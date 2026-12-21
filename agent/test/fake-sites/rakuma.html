@@ -19,17 +19,19 @@
 <script>
 const S = { cat: [], brand: '' };
 document.querySelector('[name=carriage]').onchange = () => meth.textContent = '未定';
-catb.onclick = () => open([]);
-function open(path) {
-  let node = FAKE.tree; for (const p of path) node = node[p];
-  const list = Array.isArray(node) ? node : Object.keys(node);
-  dlg.innerHTML = `<div role="dialog">カテゴリ<button>閉じる</button>${list.map(x => `<button class="o">${x}</button>`).join('')}</div>`;
-  dlg.querySelector('button').onclick = () => dlg.innerHTML = '';
-  dlg.querySelectorAll('button.o').forEach((b, i) => b.onclick = () => {
-    const next = [...path, list[i]];
-    if (Array.isArray(node)) { S.cat = next; dlg.innerHTML = ''; catb.textContent = next.join(' > '); } else open(next);
+// 本物と同じ折りたたみ式（Chakra の accordion）：段のある項目は button[data-part=item-trigger]、最後の段は div[data-part=item]
+catb.onclick = () => {
+  const build = (node, path) => '<div data-part="root">' + (Array.isArray(node)
+    ? node.map((x) => `<div data-part="item" data-state="closed" data-path="${[...path, x].join('|')}" class="leaf"><div>${x}</div><div data-part="item-indicator"></div></div>`).join('')
+    : Object.keys(node).map((x) => `<div data-part="item" data-state="closed"><button data-part="item-trigger" aria-expanded="false"><div>${x}</div></button><div data-part="item-content" hidden>${build(node[x], [...path, x])}</div></div>`).join('')) + '</div>';
+  dlg.innerHTML = `<div role="dialog" aria-modal="true"><h2>カテゴリから探す</h2><div>カテゴリを選択してください</div>${build({ ...FAKE.tree, 'メンズ その他': ['その他'] }, [])}</div>`;
+  dlg.querySelectorAll('button[data-part=item-trigger]').forEach((b) => b.onclick = () => {
+    const it = b.parentElement; const open = it.dataset.state === 'open';
+    [...it.parentElement.children].forEach((sib) => { sib.dataset.state = 'closed'; const c = sib.querySelector(':scope > [data-part=item-content]'); if (c) c.hidden = true; });
+    if (!open) { it.dataset.state = 'open'; it.querySelector(':scope > [data-part=item-content]').hidden = false; }
   });
-}
+  dlg.querySelectorAll('.leaf').forEach((d) => d.onclick = () => { S.cat = d.dataset.path.split('|'); catb.textContent = S.cat.at(-1); dlg.innerHTML = ''; });
+};
 brb.onclick = () => {
   dlg.innerHTML = '<div role="dialog">ブランド<input placeholder="ブランド名で検索" id="q"><button>指定なし</button><div id="r"></div></div>';
   q.oninput = () => { r.innerHTML = FAKE.brands.filter(b => b.toLowerCase().includes(q.value.toLowerCase())).map(b => `<button class="o">${b}</button>`).join('');
