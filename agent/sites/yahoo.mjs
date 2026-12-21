@@ -114,9 +114,14 @@ async function addPhotos(page, files) {
 
 // 「カテゴリはこちらですか」の候補の画面：一番合う候補を押す。合うものがなければ「他のカテゴリから選ぶ」を押す
 // 返り値：選んだ候補の文字（選ばなかった時は null）
-async function pickSuggestedCategory(page, path) {
-  const title = page.getByText('カテゴリはこちらですか', { exact: false }).first();
-  if (!(await title.isVisible().catch(() => false))) return null;
+async function pickSuggestedCategory(page, path, waitMs = 1000) {
+  // 見えている「カテゴリはこちらですか」を探す（同じ文字の見えない物もあるので、見えている物だけ。下から出てくるので少し待つ）
+  const seen = async () => page.evaluate(() => [...document.querySelectorAll('body *')].some((e) => e.children.length <= 2
+    && e.getClientRects().length > 0 && e.getBoundingClientRect().height > 0 && (e.innerText || '').trim() === 'カテゴリはこちらですか')).catch(() => false);
+  let found = false;
+  for (let i = 0; i < waitMs / 500 && !found; i++) { found = await seen(); if (!found) await pause(450, 550); }
+  if (!found) return null;
+  await pause(800, 1200); // 出てくる動きが終わるまで
   // 候補の行に目印を付ける。行の中の「>」は絵（アイコン）のこともあるので、文字の「>」には頼らない
   //   見出し（こちらですか）と「他のカテゴリから選ぶ」を除いた中で、文字のある兄弟が2つ以上並んでいる一番外側の要素＝候補の行
   const rows = await page.evaluate(() => {
@@ -188,8 +193,7 @@ export async function createDraft(page, item, p, files, notes) {
     let picked = await pickSuggestedCategory(page, item.category);
     if (!picked && (await requiredCount(page)) >= cnt) {
       if (!(await openRequired(page))) throw new StepError('カテゴリ', '選ぶ場所が見つかりません');
-      await pause(1500, 2200);
-      picked = await pickSuggestedCategory(page, item.category);
+      picked = await pickSuggestedCategory(page, item.category, 8000);
     }
     if (picked) {
       await pause(1000, 1600);

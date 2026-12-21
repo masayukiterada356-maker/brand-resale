@@ -189,6 +189,8 @@ async function cmdRun(cfg, { test = false, platform = '' } = {}) {
           await app.report(item.item_id, p.platform, true, notes.join(' / '));
         } catch (e) {
           const shot = await screenshot(page, `${item.mgmt_no}_${p.platform}`);
+          // 画面の作りも保存（写真だけでは分からない時に送ってもらう）
+          await writeFile(shot.replace(/\.png$/, '.html'), await page.content().catch(() => '')).catch(() => {});
           const msg = String(e.message).split('\n')[0].slice(0, 200); // 長い技術的な説明は1行目だけ
           log(`  ${site.name}：失敗 ${msg}（画面の記録：${shot}）`);
           if (notes.length) log(`  （途中の記録：${notes.join(' / ')}）`);
