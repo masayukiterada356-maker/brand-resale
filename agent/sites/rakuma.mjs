@@ -25,7 +25,7 @@ export async function createDraft(page, item, p, files, notes) {
   await pause(2500, 4000);
   await ensureLoggedIn(page, /login|signin|accounts\.rakuten/, name);
 
-  await uploadPhotos(page, '写真', files.slice(0, p.max_photos));
+  await uploadPhotos(page, '写真', files.slice(0, p.max_photos), { buttonTexts: ['画像を選択する'] });
 
   await fillField(page, '商品名', ['input[name="itemName"]'], [...item.title].slice(0, 40).join(''));
   await fillField(page, '説明文', ['textarea[name="detail"]'], item.description);
@@ -80,7 +80,10 @@ export async function createDraft(page, item, p, files, notes) {
   }
 
   await chooseSelect(page, '商品の状態', ['select[name="status"]'], { value: STATUS[item.condition] ?? 6 });
-  await chooseSelect(page, '配送料の負担', ['select[name="carriage"]'], { value: 1 });       // 送料込み
+  // 配送料の負担：すでに「送料込み」なら触らない（選び直すと配送方法が「未定」に戻るため）
+  if ((await page.locator('select[name="carriage"]').inputValue().catch(() => '')) !== '1') {
+    await chooseSelect(page, '配送料の負担', ['select[name="carriage"]'], { value: 1 });       // 送料込み
+  }
   await chooseSelect(page, '発送日の目安', ['select[name="deliveryDate"]'], { value: 1 });   // 1〜2日
   await chooseSelect(page, '発送元の地域', ['select[name="deliveryArea"]'], { value: 23 });  // 愛知県
   try { await chooseSelect(page, '購入申請', ['select[name="requestRequired"]'], { value: 0 }); } catch { /* ない時はそのまま */ }

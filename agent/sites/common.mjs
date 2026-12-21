@@ -37,10 +37,28 @@ export async function chooseSelect(page, step, selectors, { label, value }) {
 }
 
 // 写真を入れる
-export async function uploadPhotos(page, step, files, perPhotoMs = 1200) {
-  const input = page.locator('input[type="file"]').first();
-  if (!(await input.count())) throw new StepError(step, '写真を入れる場所が見つかりません');
-  await input.setInputFiles(files);
+// buttonTexts：「画像を選択する」などのボタン。押してファイルを選ぶ画面が出たら、そこに入れる（入れ口が後から作られる画面用）
+export async function uploadPhotos(page, step, files, { buttonTexts = [], perPhotoMs = 1200 } = {}) {
+  let done = false;
+  for (const t of buttonTexts) {
+    const btn = await byText(page, 'button, a, label, div[role="button"], span', t, { exact: false });
+    if (!btn) continue;
+    try {
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 10000 }),
+        btn.click(),
+      ]);
+      await chooser.setFiles(files);
+      done = true;
+      break;
+    } catch { /* ファイルを選ぶ画面が出なかった → 次の方法 */ }
+  }
+  if (!done) {
+    const input = page.locator('input[type="file"]').first();
+    await input.waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
+    if (!(await input.count())) throw new StepError(step, '写真を入れる場所が見つかりません');
+    await input.setInputFiles(files);
+  }
   await sleep(Math.min(3000 + files.length * perPhotoMs, 30000));
 }
 

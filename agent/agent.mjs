@@ -458,35 +458,85 @@ async function cmdInspect(cfg) {
   const ctx = await openBrowser(cfg);
   const page = ctx.pages()[0] || await ctx.newPage();
   const out = [];
+  const dump = () => page.evaluate(() => {
+    const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+    const txt = (e) => (e.innerText || e.value || '').trim().replace(/\s+/g, ' ').slice(0, 50);
+    const attrs = (e) => Object.fromEntries([...e.attributes].filter((a) => !/^(class|style)$/.test(a.name)).map((a) => [a.name, a.value.slice(0, 80)]));
+    return {
+      url: location.href,
+      files: [...document.querySelectorAll('input[type=file]')].map((e) => ({ ...attrs(e), visible: vis(e) })),
+      switches: [...document.querySelectorAll('[role=switch], input[type=checkbox]')].map((e) => ({ tag: e.tagName, ...attrs(e), checked: e.checked, near: (e.closest('div')?.parentElement?.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 40) })),
+      inputs: [...document.querySelectorAll('input:not([type=hidden]):not([type=file]):not([type=checkbox]), textarea')].map((e) => ({ tag: e.tagName, ...attrs(e), visible: vis(e) })).slice(0, 60),
+      selects: [...document.querySelectorAll('select')].map((e) => ({ ...attrs(e), value: e.value, options: [...e.options].slice(0, 12).map((o) => `${o.value}:${o.text.trim()}`) })),
+      dialogs: [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true]')].filter(vis).map((d) => ({
+        text: txt(d),
+        items: [...d.querySelectorAll('button, a, li, [role=button], [role=option], label')].filter(vis).map((e) => `${e.tagName}:${txt(e)}`).filter((x) => !/:$/.test(x)).slice(0, 80),
+      })),
+      buttons: [...document.querySelectorAll('button, a, [role=button], label, li')].filter(vis).map((e) => `${e.tagName}${e.getAttribute('data-testid') ? '#' + e.getAttribute('data-testid') : ''}:${txt(e)}${e.getAttribute('href') ? ' → ' + e.getAttribute('href').slice(0, 60) : ''}`).filter((x) => !/:$/.test(x)).slice(0, 150),
+    };
+  });
+  // 押すだけ（入力も保存もしない）：選ぶ画面を開いて中身を記録し、もう一段だけ進んでみる
+  const openers = {
+    mercari: [['カテゴリーを選択する', true], ['商品の状態を選択する', false], ['配送の方法を選択する', false]],
+    rakuma: [['指定なし', true], ['かんたんラクマパック', false], ['未定', false]],
+    yahoo: [['選択してください（必須）', true], ['製品を選ぶ', false]],
+  };
+  const clickText = async (t) => {
+    const loc = page.locator('button, a, [role=button], li, div, span, p, input').filter({ hasText: t });
+    const n = await loc.count();
+    for (let i = n - 1; i >= 0; i--) {
+      const e = loc.nth(i);
+      if (await e.isVisible().catch(() => false)) { await e.click({ timeout: 5000 }); return true; }
+    }
+    const inp = page.locator(`input[value="${t}"], input[placeholder="${t}"]`).first();
+    if (await inp.isVisible().catch(() => false)) { await inp.click({ timeout: 5000 }); return true; }
+    return false;
+  };
   try {
     for (const key of cfg.platforms) {
       const site = SITES[key];
       if (!site?.URL) continue;
       await page.goto(site.URL, { waitUntil: 'domcontentloaded' });
       await sleep(10000);
-      const info = await page.evaluate(() => {
-        const vis = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
-        const txt = (e) => (e.innerText || e.value || '').trim().replace(/\s+/g, ' ').slice(0, 50);
-        const attrs = (e) => Object.fromEntries([...e.attributes].filter((a) => !/^(class|style)$/.test(a.name)).map((a) => [a.name, a.value.slice(0, 80)]));
-        return {
-          url: location.href,
-          files: [...document.querySelectorAll('input[type=file]')].map((e) => ({ ...attrs(e), visible: vis(e) })),
-          inputs: [...document.querySelectorAll('input:not([type=hidden]):not([type=file]), textarea')].map((e) => ({ tag: e.tagName, ...attrs(e), visible: vis(e) })).slice(0, 60),
-          selects: [...document.querySelectorAll('select')].map((e) => ({ ...attrs(e), options: [...e.options].slice(0, 15).map((o) => `${o.value}:${o.text.trim()}`) })),
-          buttons: [...document.querySelectorAll('button, a, [role=button], label')].filter(vis).map((e) => `${e.tagName}${e.getAttribute('data-testid') ? '#' + e.getAttribute('data-testid') : ''}:${txt(e)}${e.getAttribute('href') ? ' → ' + e.getAttribute('href').slice(0, 60) : ''}`).filter((x) => !/:$/.test(x)).slice(0, 150),
-          dialogs: [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true]')].filter(vis).map(txt),
-        };
-      });
-      const shot = await screenshot(page, `inspect_${key}`);
-      out.push({ site: key, ...info, screenshot: shot });
-      log(`${site.name}：調べました（写真の入れ口 ${info.files.length}個・入力欄 ${info.inputs.length}個・ボタン ${info.buttons.length}個）`);
+      const info = { site: key, page: await dump(), screenshot: await screenshot(page, `inspect_${key}`), probes: [] };
+      log(`${site.name}：調べました（写真の入れ口 ${info.page.files.length}個・ボタン ${info.page.buttons.length}個）`);
+      for (const [t, deeper] of openers[key] || []) {
+        const pr = { open: t };
+        try {
+          await page.goto(site.URL, { waitUntil: 'domcontentloaded' });
+          await sleep(8000);
+          await page.keyboard.press('Escape').catch(() => {});
+          if (!(await clickText(t))) { pr.error = '見つからない'; info.probes.push(pr); continue; }
+          await sleep(4000);
+          pr.after = await dump();
+          pr.shot = await screenshot(page, `inspect_${key}_open`);
+          if (deeper) {
+            // 一覧の最初の選択肢を1つ押して、次の段を記録（保存はしない）
+            const first = page.locator('[role=dialog] li, [role=dialog] button, main li, main a').filter({ hasText: /./ });
+            const n = await first.count();
+            for (let i = 0; i < n; i++) {
+              const e = first.nth(i);
+              const tx = ((await e.innerText().catch(() => '')) || '').trim();
+              if (!tx || /閉じる|戻る|キャンセル|出品|下書き|保存|削除/.test(tx) || !(await e.isVisible().catch(() => false))) continue;
+              await e.click({ timeout: 5000 }).catch(() => {});
+              pr.clicked = tx.slice(0, 30);
+              break;
+            }
+            await sleep(3000);
+            pr.after2 = await dump();
+          }
+          log(`  ${site.name}：「${t}」を開いて調べました`);
+        } catch (e) { pr.error = e.message.slice(0, 200); }
+        info.probes.push(pr);
+      }
+      out.push(info);
     }
   } finally {
     await ctx.close();
   }
   const file = join(HERE, 'logs', 'inspect.json');
   await writeFile(file, JSON.stringify(out, null, 1));
-  log(`保存しました：${file}`);
+  log(`保存しました：${file}（このファイルを送ってください）`);
 }
 
 // 読むだけの確認：3つのフリマの「出品中」の一覧を読んでアプリに送る（価格や出品は何も変えない）

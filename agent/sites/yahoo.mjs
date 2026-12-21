@@ -25,7 +25,7 @@ export async function createDraft(page, item, p, files, notes) {
   await pause(2500, 4000);
   await ensureLoggedIn(page, /login\.yahoo|\/login/, name);
 
-  await uploadPhotos(page, '写真', files.slice(0, p.max_photos));
+  await uploadPhotos(page, '写真', files.slice(0, p.max_photos), { buttonTexts: ['画像を追加する'] });
   if (files.length > p.max_photos) notes.push(`写真は${p.max_photos}枚まで（残り${files.length - p.max_photos}枚は入れていません）`);
 
   await fillField(page, '商品名', ['input[placeholder="商品名を入力してください（必須）"]'], item.title);

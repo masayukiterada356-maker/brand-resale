@@ -13,7 +13,14 @@ export async function createDraft(page, item, p, files, notes) {
   await pause(2500, 4000);
   await ensureLoggedIn(page, /login|signin/, name);
 
-  await uploadPhotos(page, '写真', files.slice(0, p.max_photos));
+  // 「AI出品サポート（商品名と説明文を自動入力）」を切る。青い吹き出しも閉じる（ほかのボタンの上にかぶるため）
+  await turnOffAi(page, notes);
+
+  await uploadPhotos(page, '写真', files.slice(0, p.max_photos), { buttonTexts: ['画像を選択する'] });
+  // 写真の小さな画面（「出品画像」）が出たままなら「次へ」で閉じる
+  const next = await byText(page, '[role="dialog"] button, button', '次へ');
+  if (next && await next.isEnabled().catch(() => false)) { await next.click().catch(() => {}); await pause(2000, 3000); }
+  await closePopups(page);
 
   // カテゴリ（失敗しても下書きは作り、手で直してもらう）
   try {
@@ -90,6 +97,36 @@ export async function createDraft(page, item, p, files, notes) {
   await page.waitForURL(/mypage\/drafts|\/sell\b(?!\/create)/, { timeout: 30000 }).catch(() => {
     throw new StepError('下書き保存', '保存できたか確認できませんでした（画面が変わりません）');
   });
+}
+
+async function closePopups(page) {
+  for (let i = 0; i < 3; i++) {
+    const x = page.locator('[role="dialog"] button[aria-label*="閉じる"], [role="tooltip"] button, button[aria-label="close"], button[aria-label="閉じる"]').first();
+    if (await x.isVisible().catch(() => false)) { await x.click().catch(() => {}); await pause(500, 900); } else break;
+  }
+}
+
+async function turnOffAi(page, notes) {
+  try {
+    const sw = await page.evaluateHandle(() => {
+      const cands = [...document.querySelectorAll('[role="switch"], input[type="checkbox"]')];
+      return cands.find((e) => {
+        let a = e;
+        for (let k = 0; k < 6 && a; k++, a = a.parentElement) if ((a.innerText || '').includes('自動入力')) return true;
+        return false;
+      }) || null;
+    });
+    const el = sw.asElement();
+    if (!el) { notes.push('AI自動入力のスイッチは見つかりませんでした'); return; }
+    const on = await el.evaluate((e) => e.getAttribute('aria-checked') === 'true' || e.checked === true);
+    if (on) {
+      await el.click({ force: true });
+      await pause(800, 1500);
+      const still = await el.evaluate((e) => e.getAttribute('aria-checked') === 'true' || e.checked === true);
+      notes.push(still ? '要確認 AI自動入力を切れませんでした' : 'AI自動入力を切りました');
+    }
+  } catch (e) { notes.push(`要確認 AI自動入力：${e.message}`); }
+  await closePopups(page);
 }
 
 /* ---------- 値下げ ---------- */
