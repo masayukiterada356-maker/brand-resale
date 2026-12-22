@@ -103,7 +103,8 @@ export async function clickDraftButton(page, step) {
   if (!/下書き/.test(label) || /出品する|公開/.test(label)) throw new StepError(step, `押そうとしたボタンが下書き保存ではありません（${label}）`);
   await btn.scrollIntoViewIfNeeded();
   await pause(500, 1000);
-  await btn.click();
+  // 何かがかぶって押せない時は、このボタン（下書き保存だと確かめ済み）に直接「押した」と伝える
+  await btn.click({ timeout: 10000 }).catch(() => btn.dispatchEvent('click'));
   log(`  ${step}：「${label}」を押しました`);
 }
 

@@ -36,12 +36,39 @@ async function newOptions(page, before) {
 }
 const requiredCount = (page) => page.locator('div, button, span, p').filter({ hasText: new RegExp(`^\\s*${REQUIRED.replace(/[()（）]/g, '.')}\\s*>?\\s*$`) }).count();
 
+// 本当に画面の一番上に見えているか（ヤフーは閉じたポップアップも画面の外に置いたままにしているため）
+const ON_TOP = (e) => {
+  const r = e.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  const x = r.left + r.width / 2; const y = r.top + r.height / 2;
+  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+  const hit = document.elementFromPoint(x, y);
+  return !!hit && (hit === e || e.contains(hit) || hit.contains(e));
+};
+
+// ページの中で関数を動かす（onTop を一緒に渡す）。eval を使わないので、サイトの安全設定に止められない
+const evalTop = (page, fn, arg) => page.evaluate(`(() => { const onTop = ${ON_TOP.toString()}; return (${fn.toString()})(onTop, ${JSON.stringify(arg)}); })()`);
+
+// 一番上に見えているボタンだけを、文字で探して押す（見えていない物を押そうとして待たないように）
+async function clickIfOnTop(page, text) {
+  const i = await evalTop(page, (onTop, { text }) => {
+    document.querySelectorAll('[data-agent-top]').forEach((e) => e.removeAttribute('data-agent-top'));
+    for (const b of document.querySelectorAll('button')) {
+      if ((b.innerText || '').trim() !== text) continue;
+      b.scrollIntoView({ block: 'center' });
+      if (onTop(b)) { b.setAttribute('data-agent-top', '1'); return true; }
+    }
+    return false;
+  }, { text }).catch(() => false);
+  if (!i) return false;
+  await page.locator('[data-agent-top="1"]').click({ timeout: 3000 }).catch(() => {});
+  return true;
+}
+
 async function closeModals(page) {
   // 最初に出るお知らせ（「今後は表示しない」「OK」）と、製品を選ぶ画面（「選択しない」）を閉じる
   for (let i = 0; i < 3; i++) {
-    const b = await byText(page, 'button', '選択しない') || await byText(page, 'button', 'OK');
-    if (!b) return;
-    await b.click().catch(() => {});
+    if (!(await clickIfOnTop(page, '選択しない')) && !(await clickIfOnTop(page, 'OK'))) return;
     await pause(700, 1200);
   }
 }
@@ -237,37 +264,30 @@ export async function createDraft(page, item, p, files, notes) {
   // 商品の状態：残った「選択してください（必須）」→ 同じ表記を選ぶ
   try {
     // 状態の選択肢はポップアップで出ることがある。開く前から見えていた同じ文字は除き、新しく見えた物を押す
-    const mark = (cond, attr) => page.evaluate(({ cond, attr }) => {
+    // 状態の選択肢はポップアップで出る。一番上に見えている、同じ文字の行を押す
+    // ヤフーの表記：新品、未使用 → 未使用
+    const want = item.condition === '新品、未使用' ? '未使用' : item.condition;
+    const findCond = () => evalTop(page, (onTop, { cond }) => {
       const n = (t) => String(t || '').normalize('NFKC').replace(/[\s、,]/g, '');
-      const out = [];
-      document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr));
+      document.querySelectorAll('[data-agent-cond]').forEach((e) => e.removeAttribute('data-agent-cond'));
       for (const e of document.querySelectorAll('body *')) {
         if (/^(SCRIPT|STYLE|OPTION|SELECT|TEXTAREA)$/.test(e.tagName) || !e.getClientRects().length) continue;
-        const first = (e.innerText || '').trim().split('\n')[0];
-        if (n(first) !== n(cond)) continue;
-        // 一番内側の要素だけ（子にも同じ文字があれば親は飛ばす）
-        if ([...e.children].some((c) => n((c.innerText || '').trim().split('\n')[0]) === n(cond))) continue;
-        e.setAttribute(attr, String(out.length));
-        out.push(e.tagName);
+        if (n((e.innerText || '').trim().split('\n')[0]) !== n(cond)) continue;
+        if ([...e.children].some((c) => n((c.innerText || '').trim().split('\n')[0]) === n(cond))) continue; // 一番内側だけ
+        if (!onTop(e)) { e.scrollIntoView({ block: 'center' }); if (!onTop(e)) continue; }
+        e.setAttribute('data-agent-cond', '1');
+        return true;
       }
-      return out.length;
-    }, { cond, attr });
-    const already = await mark(item.condition, 'data-agent-cond-before');
+      return false;
+    }, { cond: want }).catch(() => false);
     if (!(await openRequired(page))) throw new StepError('商品の状態', '選ぶ場所が見つかりません');
-    let target = null;
-    for (let t = 0; t < 16 && !target; t++) {
-      await pause(450, 550);
-      const n = await mark(item.condition, 'data-agent-cond');
-      for (let i = 0; i < n; i++) {
-        const el = page.locator(`[data-agent-cond="${i}"]`);
-        if (already && await el.evaluate((e) => e.hasAttribute('data-agent-cond-before')).catch(() => true)) continue;
-        target = el; break;
-      }
-    }
-    if (!target) {
+    let ok = false;
+    for (let t = 0; t < 16 && !ok; t++) { await pause(450, 550); ok = await findCond(); }
+    if (!ok) {
       const cov = await coverText(page);
-      throw new StepError('商品の状態', `「${item.condition}」が見つかりません${cov ? `（出ていた画面：${cov}）` : ''}`);
+      throw new StepError('商品の状態', `「${want}」が見つかりません${cov ? `（出ていた画面：${cov}）` : ''}`);
     }
+    const target = page.locator('[data-agent-cond="1"]');
     await pause(600, 900); // 出てくる動きが終わるまで
     await target.click({ timeout: 5000 }).catch(() => target.dispatchEvent('click'));
     await pause(1000, 1600);

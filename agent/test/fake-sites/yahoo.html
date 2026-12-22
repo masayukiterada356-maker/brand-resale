@@ -36,10 +36,19 @@ function open(path) {
     if (Array.isArray(node)) { S.cat = next; catl.innerHTML = ''; catp.innerHTML = `<p>${next.join(' > ')}</p>`; } else open(next);
   }; });
 }
-condp.onclick = () => {
-  condl.innerHTML = ['新品、未使用','未使用に近い','目立った傷や汚れなし','やや傷や汚れあり'].map(x => `<li>${x}</li>`).join('');
-  condl.querySelectorAll('li').forEach(li => li.onclick = () => { S.cond = li.textContent; condp.innerHTML = `<p>${S.cond}</p>`; condl.innerHTML = ''; });
-};
+// 本物：状態のポップアップは最初からページの中にあり、画面の外（下）に置かれている。説明文つきの行
+const CONDS = [['未使用','未開封もしくは未使用で…'],['未使用に近い','数回しか使用しておらず…'],['目立った傷や汚れなし','小さな傷や汚れはあるが…'],['やや傷や汚れあり','細かな使用感・傷・汚れはある'],['傷や汚れあり','使用感が多く…'],['全体的に状態が悪い','…']];
+const cs = document.createElement('div');
+cs.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:70vh;background:#fff;transform:translateY(100vh);overflow:auto;z-index:10';
+cs.innerHTML = '<p>商品の状態</p>' + CONDS.map(([a, b]) => `<div class="row"><p>${a}</p><p>${b}</p></div>`).join('');
+document.body.appendChild(cs);
+cs.querySelectorAll('.row').forEach((r, i) => r.onclick = () => { S.cond = CONDS[i][0]; condp.innerHTML = `<p>${S.cond}</p>`; cs.style.transform = 'translateY(100vh)'; });
+// 本物：製品を選ぶ画面（「選択しない」）も画面の外に置いたまま
+const ps = document.createElement('div');
+ps.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:50vh;background:#fff;transform:translateY(100vh)';
+ps.innerHTML = '製品選択 <button>選択しない</button>';
+document.body.appendChild(ps);
+condp.onclick = () => { cs.style.transform = 'none'; };
 pub.onclick = () => fetch('/__save', { method: 'POST', body: JSON.stringify({ ERROR: '出品するが押された' }) });
 dr.onclick = async () => {
   await fetch('/__save', { method: 'POST', body: JSON.stringify({ ...S, name: nm.value, desc: ds.value, price: pr.value,
