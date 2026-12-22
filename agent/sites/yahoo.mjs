@@ -236,14 +236,40 @@ export async function createDraft(page, item, p, files, notes) {
 
   // 商品の状態：残った「選択してください（必須）」→ 同じ表記を選ぶ
   try {
-    const before = new Set(await visibleLiTexts(page));
+    // 状態の選択肢はポップアップで出ることがある。開く前から見えていた同じ文字は除き、新しく見えた物を押す
+    const mark = (cond, attr) => page.evaluate(({ cond, attr }) => {
+      const n = (t) => String(t || '').normalize('NFKC').replace(/[\s、,]/g, '');
+      const out = [];
+      document.querySelectorAll(`[${attr}]`).forEach((e) => e.removeAttribute(attr));
+      for (const e of document.querySelectorAll('body *')) {
+        if (/^(SCRIPT|STYLE|OPTION|SELECT|TEXTAREA)$/.test(e.tagName) || !e.getClientRects().length) continue;
+        const first = (e.innerText || '').trim().split('\n')[0];
+        if (n(first) !== n(cond)) continue;
+        // 一番内側の要素だけ（子にも同じ文字があれば親は飛ばす）
+        if ([...e.children].some((c) => n((c.innerText || '').trim().split('\n')[0]) === n(cond))) continue;
+        e.setAttribute(attr, String(out.length));
+        out.push(e.tagName);
+      }
+      return out.length;
+    }, { cond, attr });
+    const already = await mark(item.condition, 'data-agent-cond-before');
     if (!(await openRequired(page))) throw new StepError('商品の状態', '選ぶ場所が見つかりません');
-    await pause(1200, 2000);
-    const opts = await newOptions(page, before);
-    const texts = await Promise.all(opts.map((o) => o.innerText().then((t) => t.trim().split('\n')[0]).catch(() => '')));
-    const i = bestMatch(item.condition, texts);
-    if (i < 0) throw new StepError('商品の状態', `「${item.condition}」が見つかりません`);
-    await opts[i].click();
+    let target = null;
+    for (let t = 0; t < 16 && !target; t++) {
+      await pause(450, 550);
+      const n = await mark(item.condition, 'data-agent-cond');
+      for (let i = 0; i < n; i++) {
+        const el = page.locator(`[data-agent-cond="${i}"]`);
+        if (already && await el.evaluate((e) => e.hasAttribute('data-agent-cond-before')).catch(() => true)) continue;
+        target = el; break;
+      }
+    }
+    if (!target) {
+      const cov = await coverText(page);
+      throw new StepError('商品の状態', `「${item.condition}」が見つかりません${cov ? `（出ていた画面：${cov}）` : ''}`);
+    }
+    await pause(600, 900); // 出てくる動きが終わるまで
+    await target.click({ timeout: 5000 }).catch(() => target.dispatchEvent('click'));
     await pause(1000, 1600);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
