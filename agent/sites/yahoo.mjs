@@ -308,10 +308,25 @@ export async function createDraft(page, item, p, files, notes) {
 
   await fillField(page, '販売価格', ['input[type="tel"]'], p.price);
 
+  // 押した後にヤフーへ送った内容と返事を記録する（保存されない理由が画面に出ないため）
+  const sent = [];
+  const onRes = async (res) => {
+    const req = res.request();
+    if (req.method() === 'GET' || !/fetch|xhr/.test(req.resourceType())) return;
+    let body = '';
+    try { body = (await res.text()).replace(/\s+/g, ' ').slice(0, 200); } catch { /* 読めない時は空 */ }
+    sent.push(`${req.method()} ${new globalThis.URL(res.url()).pathname} → ${res.status()} ${body}`);
+  };
+  page.on('response', onRes);
   await clickDraftButton(page, '下書き保存');
   await page.waitForURL((u) => !/\/item\/add/.test(String(u)), { timeout: 30000 }).catch(async () => {
-    const err = await page.evaluate(() => [...document.querySelectorAll('[role="alert"], [class*="rror"]')]
-      .map((e) => (e.innerText || '').trim()).filter((t) => t && t.length < 80).slice(0, 4).join('／')).catch(() => '');
+    page.off('response', onRes);
+    const toast = await evalTop(page, (onTop) => [...document.querySelectorAll('body *')]
+      .filter((e) => e.children.length === 0 && onTop(e) && /保存|下書き|エラー|できません|してください|失敗/.test(e.innerText || ''))
+      .map((e) => e.innerText.trim()).filter((t) => t.length < 100 && t !== '下書きに保存する' && !/^入力を中断/.test(t)).slice(0, 4).join('／'), {}).catch(() => '');
+    if (/下書き.*保存しました|保存しました/.test(toast)) return; // 画面はそのままでも保存できた
+    log(`  ヤフー：押した後の送信 ${sent.length}件 ${sent.join(' ｜ ') || '（何も送っていません）'}`);
+    const err = [toast, sent.length ? `送信：${sent.slice(-2).join(' ｜ ')}` : '送信なし'].filter(Boolean).join('／');
     throw new StepError('下書き保存', `保存できたか確認できませんでした（画面が変わりません${err ? '：' + err : ''}）`);
   });
 }

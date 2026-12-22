@@ -196,6 +196,12 @@ async function cmdRun(cfg, { test = false, platform = '' } = {}) {
           if (notes.length) log(`  （途中の記録：${notes.join(' / ')}）`);
           await app.report(item.item_id, p.platform, false, [msg, ...notes].join(' / '));
           if (e instanceof LoginError) throw e; // ログイン切れは全部止める
+          if (test && ctx.waitForUserClose) {
+            // 1件だけの確認の時は、Chromeをそのままにして、手で「下書きに保存する」を押して確かめてもらう
+            log('  Chromeはそのままにしています。画面を見て、手で「下書きに保存する」を押すとどうなるか確かめてください。終わったらChromeを閉じてください');
+            await ctx.waitForUserClose();
+            return;
+          }
         }
         await sleep(5000 + Math.random() * 5000);
       }
