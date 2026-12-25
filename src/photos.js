@@ -69,7 +69,9 @@ export async function syncDrive(env, { budget = 40 } = {}) {
 
     photos.forEach((p, i) => {
       if (knownPhotos.has(p.id)) {
-        stmts.push(env.DB.prepare('UPDATE photos SET position = ?, name = ? WHERE drive_id = ?').bind(i + 1, p.name, p.id));
+        // 順番か名前が変わった時だけ書く（変わっていない写真まで毎回書くと、無料枠の「書き込み」を使い切るため）
+        stmts.push(env.DB.prepare('UPDATE photos SET position = ?, name = ? WHERE drive_id = ? AND (position IS NOT ? OR name IS NOT ?)')
+          .bind(i + 1, p.name, p.id, i + 1, p.name));
       } else {
         newPhotos++;
         stmts.push(env.DB.prepare('INSERT INTO photos (drive_id, folder_id, item_id, name, position) VALUES (?, ?, ?, ?, ?)')
