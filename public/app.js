@@ -651,7 +651,13 @@ async function viewPrices() {
         <a class="item" href="#/item/${f.id}"><div class="body"><div class="mgmt">${esc(f.mgmt_no)}</div><div class="brand">${esc(f.brand || '')}</div><div class="nm">${esc(f.name || '')}</div></div>
           <div class="right"><div class="yen">${yen(f.price)}</div><div class="days">${esc(f.platform)}・${f.days}日目</div></div></a>`).join('')}</div>
       <p class="note">再出品やインスタ投稿を考える目安です。</p>` : ''}
-    ${d.errors.length ? `<h2 class="date-h">失敗（直近3日）</h2><div class="card">${d.errors.map((e) => `<div class="note">${esc(e.created_at.slice(5, 16))} ${esc(e.mgmt_no || '')} ${esc(e.platform)}：${esc(e.message || '')}</div>`).join('')}</div>` : ''}`;
+    ${d.errors.length ? `<h2 class="date-h">失敗（直近3日）</h2><div class="card">${d.errors.map((e) => `<div class="note">${esc(e.created_at.slice(5, 16))} ${esc(e.mgmt_no || '')} ${esc(e.platform)}：${esc(e.message || '')}</div>`).join('')}</div>` : ''}
+    <h2 class="date-h">結び付けの確認・やり直し</h2>
+    <div class="card">
+      <input type="search" id="lk-q" placeholder="管理番号かタイトルで探す" autocomplete="off" style="width:100%">
+      <p class="note">間違えて結び付けた時は「外す」を押すと、上の「どの商品の出品ですか？」に戻ります（同じ商品・同じタイトルのほかのフリマの出品も一緒に外します）。外した商品は、自動では結び付け直しません。</p>
+      <div id="lk-list"></div>
+    </div>`;
   // メルカリの手動の値下げ（22時を過ぎても今日の件数が終わっていない時）
   if ((d.jst_hour >= 22 || d.jst_hour < 5) && (d.done_today?.['メルカリ'] || 0) < (d.daily?.['メルカリ'] || 50)) {
     api('/api/prices/manual?platform=' + encodeURIComponent('メルカリ')).then((m) => {
@@ -673,6 +679,31 @@ async function viewPrices() {
       }));
     }).catch(() => {});
   }
+  // 結び付けの確認・やり直し
+  const $lq = document.getElementById('lk-q');
+  const $ll = document.getElementById('lk-list');
+  let lkTimer = null;
+  const loadLinked = async () => {
+    const r = await api('/api/prices/linked?q=' + encodeURIComponent($lq.value.trim()));
+    $ll.innerHTML = r.items.length ? r.items.map((x) => `
+      <div class="drow" style="grid-template-columns:1fr auto">
+        <div><span class="chip ai">${esc(x.platform)}</span> ${x.status === 'ignored' ? '<span class="chip conflict">在庫の商品ではない</span>' : `→ <b class="mgmt">${esc(x.mgmt_no || '')}</b>`}
+          <div class="note">${esc(x.title || '')}${x.price ? '・' + yen(x.price) : ''}</div></div>
+        <button class="chip-btn" data-unlink="${esc(x.platform)}" data-x="${esc(x.external_id)}" data-ig="${x.status === 'ignored' ? 1 : ''}" data-mg="${esc(x.mgmt_no || '')}">${x.status === 'ignored' ? '戻す' : '外す'}</button>
+      </div>`).join('') : '<p class="note">見つかりません</p>';
+    $ll.querySelectorAll('[data-unlink]').forEach((b) => b.addEventListener('click', async () => {
+      const ig = !!b.dataset.ig;
+      if (!confirm(ig ? 'この出品を「どの商品の出品ですか？」に戻します。よろしいですか？' : `この出品と ${b.dataset.mg} の結び付けを外します。よろしいですか？`)) return;
+      try {
+        const r = await api('/api/prices/link', { method: 'POST', body: JSON.stringify({ platform: b.dataset.unlink, external_id: b.dataset.x, [ig ? 'unignore' : 'unlink']: true }) });
+        toast(ig ? '戻しました。上の一覧から正しい商品を選んでください' : `結び付けを外しました（${r.count}件）。上の一覧から正しい商品を選んでください`);
+        viewPrices();
+      } catch (e) { toast(e.message); }
+    }));
+  };
+  $lq.addEventListener('input', () => { clearTimeout(lkTimer); lkTimer = setTimeout(loadLinked, 300); });
+  loadLinked();
+
   $view.querySelectorAll('[data-item]').forEach((b) => b.addEventListener('click', async () => {
     const mg = b.querySelector('.mgmt').textContent;
     if (!confirm(`この出品を ${mg} に結び付けます。よろしいですか？`)) return;

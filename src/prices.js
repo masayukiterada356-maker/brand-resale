@@ -44,7 +44,10 @@ async function propagateLink(env, platform, title, itemId) {
   if (linkedSame.some((r) => sameTitle(r.title, title))) return 0;
   const per = {};
   for (const r of results.filter((x) => sameTitle(x.title, title))) (per[r.platform] ||= []).push(r);
-  const hits = Object.values(per).filter((list) => list.length === 1).flat();
+  let hits = Object.values(per).filter((list) => list.length === 1).flat();
+  const { results: rej } = await env.DB.prepare('SELECT platform, external_id FROM link_rejects WHERE item_id = ?').bind(itemId).all()
+    .catch(() => ({ results: [] }));
+  hits = hits.filter((h) => !rej.some((r) => r.platform === h.platform && r.external_id === h.external_id));
   if (!hits.length) return 0;
   await env.DB.batch(hits.flatMap((h) => [
     env.DB.prepare('UPDATE platform_listings SET item_id = ?, candidates_json = NULL WHERE platform = ? AND external_id = ?').bind(itemId, h.platform, h.external_id),
@@ -53,7 +56,14 @@ async function propagateLink(env, platform, title, itemId) {
   return hits.length;
 }
 
-async function candidatesFor(env, platform, title, price) {
+// 外した（間違いだった）商品ID
+async function rejectedFor(env, platform, externalId) {
+  const { results } = await env.DB.prepare('SELECT item_id FROM link_rejects WHERE platform = ? AND external_id = ?')
+    .bind(platform, externalId).all().catch(() => ({ results: [] }));
+  return new Set(results.map((r) => r.item_id));
+}
+
+async function candidatesFor(env, platform, title, price, rejected = new Set()) {
   const { results } = await env.DB.prepare(`SELECT i.id, i.brand, i.name, i.category, i.model, i.channel, i.start_price,
         l.title AS listing_title
       FROM items i LEFT JOIN listings l ON l.item_id = i.id
@@ -61,7 +71,7 @@ async function candidatesFor(env, platform, title, price) {
         AND NOT EXISTS (SELECT 1 FROM platform_listings pl WHERE pl.item_id = i.id AND pl.platform = ? AND pl.status = 'active')`)
     .bind(platform).all();
   const ev = { platform, title, price };
-  return results.map((it) => ({ id: it.id, score: score(ev, it), exact: it.listing_title === title }))
+  return results.filter((it) => !rejected.has(it.id)).map((it) => ({ id: it.id, score: score(ev, it), exact: it.listing_title === title }))
     .filter((c) => c.score > 0 || c.exact).sort((a, b) => (b.exact - a.exact) || (b.score - a.score)).slice(0, 5);
 }
 
@@ -89,9 +99,13 @@ async function receiveListings(req, env) {
       const known = await env.DB.prepare('SELECT item_id FROM platform_items WHERE platform = ? AND external_id = ?').bind(platform, id).first();
       if (known) itemId = known.item_id;
     }
-    if (!itemId) itemId = await itemFromOtherPlatforms(env, platform, l.title);
+    const rejected = itemId ? new Set() : await rejectedFor(env, platform, id);
     if (!itemId) {
-      const c = await candidatesFor(env, platform, l.title, price);
+      const other = await itemFromOtherPlatforms(env, platform, l.title);
+      if (other && !rejected.has(other)) itemId = other;
+    }
+    if (!itemId) {
+      const c = await candidatesFor(env, platform, l.title, price, rejected);
       if (c[0] && (c[0].exact || (c[0].score >= AUTO_LINK_SCORE && c[0].score - (c[1]?.score ?? 0) >= AUTO_LINK_GAP))) itemId = c[0].id;
       else cands = c;
     }
@@ -246,6 +260,7 @@ async function link(req, env) {
     await env.DB.prepare("UPDATE platform_listings SET status = 'ignored' WHERE platform = ? AND external_id = ?").bind(b.platform, b.external_id).run();
     return json({ ok: true });
   }
+  if (b.unlink || b.unignore) return unlink(env, b);
   let itemId = Number(b.item_id);
   // 管理番号で指定された時（候補にない商品）
   if (!itemId && b.mgmt_no) {
@@ -257,13 +272,53 @@ async function link(req, env) {
   }
   if (!itemId) return fail('商品を選ぶか、管理番号を入れてください');
   await env.DB.batch([
-    env.DB.prepare('UPDATE platform_listings SET item_id = ?, candidates_json = NULL WHERE platform = ? AND external_id = ?').bind(itemId, b.platform, b.external_id),
-    env.DB.prepare('INSERT OR IGNORE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(b.platform, b.external_id, itemId),
+    env.DB.prepare("UPDATE platform_listings SET item_id = ?, candidates_json = NULL, status = CASE WHEN status = 'ignored' THEN 'active' ELSE status END WHERE platform = ? AND external_id = ?").bind(itemId, b.platform, b.external_id),
+    // 付け替えの時は前の結び付けを消して入れ直す
+    env.DB.prepare('INSERT OR REPLACE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(b.platform, b.external_id, itemId),
+    env.DB.prepare('DELETE FROM link_rejects WHERE platform = ? AND external_id = ? AND item_id = ?').bind(b.platform, b.external_id, itemId),
   ]);
   const row = await env.DB.prepare('SELECT title FROM platform_listings WHERE platform = ? AND external_id = ?').bind(b.platform, b.external_id).first();
   const also = row ? await propagateLink(env, b.platform, row.title, itemId) : 0;
   const mgmt = (await env.DB.prepare('SELECT mgmt_no FROM items WHERE id = ?').bind(itemId).first())?.mgmt_no;
   return json({ ok: true, also, mgmt_no: mgmt });
+}
+
+// 結び付けを外す（間違えた時のやり直し）／「在庫の商品ではない」を戻す
+//   外した出品は「どの商品の出品ですか？」に戻り、候補を出し直す。同じ商品・同じタイトルのほかのフリマの出品も一緒に外す
+async function unlink(env, b) {
+  const row = await env.DB.prepare('SELECT platform, external_id, item_id, title, price, status FROM platform_listings WHERE platform = ? AND external_id = ?')
+    .bind(b.platform, b.external_id).first();
+  if (!row) return fail('出品が見つかりません', 404);
+  let targets = [row];
+  if (b.unlink && row.item_id && b.together !== false) {
+    const { results } = await env.DB.prepare('SELECT platform, external_id, item_id, title, price, status FROM platform_listings WHERE item_id = ? AND NOT (platform = ? AND external_id = ?)')
+      .bind(row.item_id, row.platform, row.external_id).all();
+    targets = targets.concat(results.filter((r) => sameTitle(r.title, row.title)));
+  }
+  for (const t of targets) {
+    const stmts = [];
+    if (b.unlink && t.item_id) {
+      stmts.push(env.DB.prepare('INSERT OR IGNORE INTO link_rejects (platform, external_id, item_id) VALUES (?, ?, ?)').bind(t.platform, t.external_id, t.item_id));
+      stmts.push(env.DB.prepare('DELETE FROM platform_items WHERE platform = ? AND external_id = ?').bind(t.platform, t.external_id));
+    }
+    await env.DB.batch(stmts.length ? stmts : [env.DB.prepare('SELECT 1')]);
+    const cands = await candidatesFor(env, t.platform, t.title, t.price, await rejectedFor(env, t.platform, t.external_id));
+    await env.DB.prepare(`UPDATE platform_listings SET item_id = NULL, candidates_json = ?,
+        status = CASE WHEN status = 'ignored' THEN 'active' ELSE status END WHERE platform = ? AND external_id = ?`)
+      .bind(JSON.stringify(cands), t.platform, t.external_id).run();
+  }
+  return json({ ok: true, count: targets.length });
+}
+
+// 結び付けの一覧（確認・やり直し用）：管理番号かタイトルで探す
+async function linkedList(env, q) {
+  const like = `%${String(q || '').trim()}%`;
+  const { results } = await env.DB.prepare(`SELECT pl.platform, pl.external_id, pl.title, pl.price, pl.url, pl.status, pl.item_id, i.mgmt_no, i.brand
+      FROM platform_listings pl LEFT JOIN items i ON i.id = pl.item_id
+      WHERE (pl.item_id IS NOT NULL OR pl.status = 'ignored') AND pl.status IN ('active', 'paused', 'ignored')
+        AND (? = '%%' OR pl.title LIKE ? OR i.mgmt_no LIKE ?)
+      ORDER BY pl.last_seen_at DESC LIMIT 40`).bind(like, like, like).all();
+  return json({ items: results });
 }
 
 // 手動の値下げ（PCが動いていなかった日のメルカリ）：今日の残りの一覧と、「下げた」の記録
@@ -297,6 +352,7 @@ export async function handlePrices(req, env, url) {
   }
   if (url.pathname === '/api/prices/manual' && req.method === 'POST') return manualDone(req, env);
   if (url.pathname === '/api/prices/link' && req.method === 'POST') return link(req, env);
+  if (url.pathname === '/api/prices/linked' && req.method === 'GET') return linkedList(env, url.searchParams.get('q'));
   const m = /^\/api\/items\/(\d+)\/listings$/.exec(url.pathname);
   if (m && req.method === 'GET') {
     const { results } = await env.DB.prepare(`SELECT platform, external_id, price, url, last_drop_at, floor_hit_at FROM platform_listings
