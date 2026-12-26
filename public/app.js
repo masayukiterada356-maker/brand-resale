@@ -503,7 +503,8 @@ async function runCommit() {
       method: 'POST',
       body: JSON.stringify({ text: imp.text, filename: imp.filename, purchase_date: imp.date, overrides: imp.overrides, participation: imp.participation }),
     });
-    toast(`${res.inserted}点を登録しました`);
+    const sh = res.sheet || {};
+    toast(`${res.inserted}点を登録しました` + (sh.written ? `。管理表の${sh.rows[0]}〜${sh.rows[1]}行目に書きました` : sh.error ? `。管理表には書けませんでした（${sh.error}）` : ''));
     Object.assign(imp, { text: '', filename: '', overrides: {}, preview: null, participation: true });
     location.hash = '#/';
   } catch (e) {
@@ -1280,7 +1281,7 @@ async function viewSettings() {
   $view.innerHTML = `
     <div class="card">
       <div class="lhead"><h2>Googleとの接続</h2><span class="chip ${c.google_connected ? 'ok' : 'conflict'}">${c.google_connected ? 'つながっています' : 'まだです'}</span></div>
-      ${c.google_connected ? `<p class="note" style="margin-top:0">${esc(c.google_email || '')}　外注さんの写真（ドライブ）と、売れた通知（Gmailの「${esc(c.gmail_label)}」ラベル）を読みます。読むだけで、変えたり消したりはしません。</p>` : ''}
+      ${c.google_connected ? `<p class="note" style="margin-top:0">${esc(c.google_email || '')}　外注さんの写真（ドライブ）と、売れた通知（Gmailの「${esc(c.gmail_label)}」ラベル）を読みます。ドライブとGmailは読むだけで、変えたり消したりはしません。</p>` : ''}
       <label class="field"><span>クライアントID（…apps.googleusercontent.com）</span>
         <input type="text" id="g-id" class="num" value="${esc(c.google_client_id)}" autocomplete="off"></label>
       <label class="field"><span>クライアント シークレット ${c.has_client_secret ? '<b>（保存済み。変える時だけ入れる）</b>' : ''}</span>
@@ -1290,6 +1291,14 @@ async function viewSettings() {
       <button class="btn ghost" id="g-save">クライアントを保存</button>
       <a class="btn" style="margin-top:8px;text-align:center;text-decoration:none" href="/api/google/connect" ${c.google_client_id && c.has_client_secret ? '' : 'hidden'}>${c.google_connected ? 'Googleとつなぎ直す' : 'Googleとつなぐ'}</a>
       ${c.google_connected ? '<button class="btn ghost" id="g-check" style="margin-top:8px">今すぐGmailとドライブを確認する</button>' : ''}
+    </div>
+    <div class="card" id="sheet-card">
+      <div class="lhead"><h2>管理表への書き写し</h2><span class="chip" id="sh-chip">…</span></div>
+      <p class="note" style="margin-top:0">仕入れを取り込むと「ブランドせどり管理表」の「在庫管理」シートのいちばん下の空いた行に、プラットフォーム（メルカリ）・仕入れ日・管理番号・商品名・ランク・仕入値を書きます。
+        売れたら、その管理番号の行に売上日・販売価格・送料を書き、メルカリ以外で売れた時はプラットフォームも書き換えます。ほかの所（計算式・手で入れた所）は変えません。</p>
+      <div id="sh-out" class="note"></div>
+      <button class="btn ghost" id="sh-run" style="margin-top:8px">今すぐ書き写す</button>
+      <button class="btn ghost" id="sh-off" style="margin-top:8px"></button>
     </div>
     <div class="card">
       <div class="lhead"><h2>Geminiの鍵</h2><span class="chip ${c.has_gemini ? 'ok' : 'conflict'}">${c.has_gemini ? '保存済み' : 'まだです'}</span></div>
@@ -1347,6 +1356,35 @@ async function viewSettings() {
     } catch (e) { toast(e.message); }
     ev.target.disabled = false; ev.target.textContent = 'Geminiを試す';
   });
+  // 管理表への書き写し
+  const loadSheet = async () => {
+    const r = await api('/api/sheet').catch(() => null);
+    if (!r) return;
+    const n = r.counts || {};
+    const wait = (n.pending || 0) + (n.error || 0);
+    document.getElementById('sh-chip').className = 'chip ' + (r.off ? 'conflict' : r.error ? 'conflict' : 'ok');
+    document.getElementById('sh-chip').textContent = r.off ? '止めています' : r.error ? 'うまく書けていません' : '動いています';
+    document.getElementById('sh-out').innerHTML = [
+      `書いた：${(n.done || 0)}件${n.skipped ? `・シートにすでにあった：${n.skipped}件` : ''}${wait ? `・待ち：${wait}件` : ''}`,
+      r.last ? `最後に書いた：${esc(r.last.mgmt_no)}（${r.last.sheet_row}行目）` : '',
+      r.error ? `<b>${esc(r.error.mgmt_no)}：${esc(r.error.message || '')}</b>` : '',
+      `<a href="${esc(r.url)}" target="_blank" rel="noopener">管理表を開く</a>`,
+    ].filter(Boolean).join('<br>');
+    const off = document.getElementById('sh-off');
+    off.textContent = r.off ? '書き写しを再開する' : '書き写しを止める';
+    off.onclick = async () => { await api('/api/sheet', { method: 'POST', body: JSON.stringify({ off: !r.off }) }); loadSheet(); };
+  };
+  document.getElementById('sh-run').addEventListener('click', async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const r = await api('/api/sheet', { method: 'POST', body: JSON.stringify({ run: true }) });
+      toast(r.error || r.skipped || (r.busy ? 'いま書いているところです' : `書き写しました（仕入れ ${r.written || 0}件・売れた ${(r.sales || []).filter((x) => !x.error).length}件）`));
+    } catch (e) { toast(e.message); }
+    ev.target.disabled = false;
+    loadSheet();
+  });
+  loadSheet();
+
   document.getElementById('g-check')?.addEventListener('click', async (ev) => {
     ev.target.disabled = true; ev.target.textContent = '確認中…';
     try {

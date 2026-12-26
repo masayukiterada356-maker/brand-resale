@@ -2,6 +2,12 @@ import { createStopTasks, removeStopTasks } from './stops.js';
 import { notifyAll } from './push.js';
 import { parseSoldMail } from './mail-parsers.js';
 import { findItem } from './match.js';
+import { queueSale, exportToSheet } from './sheet.js';
+
+// 管理表（スプレッドシート）にも書く。失敗しても売れた記録は止めない（15分ごとにやり直す）
+async function sheetSale(env, itemId, kind) {
+  try { await queueSale(env, itemId, kind); await exportToSheet(env); } catch (e) { console.error('管理表', e.message); }
+}
 
 // 売れた時の記録（手で入れる「売れた」ボタン。後の段階でメールからの自動記録も同じ形で入れる）
 
@@ -88,6 +94,7 @@ export async function recordSale(env, itemId, b) {
   ]);
   // ほかのフリマの出品を止める作業を作る（友人・お店など、フリマ以外で売れた時も3つとも）
   await createStopTasks(env, itemId, platform);
+  await sheetSale(env, itemId, 'sale');
   return { ok: true, ...c, days };
 }
 
@@ -113,6 +120,7 @@ async function updateShipping(itemId, req, env) {
   await env.DB.prepare(`UPDATE sales SET shipping = ?, packing = ?, photo_fee = ?, payout = ?, profit = ?,
       memo = TRIM(COALESCE(memo, '') || ?) WHERE item_id = ?`)
     .bind(c.shipping, c.packing, c.photo_fee, c.payout, c.profit, b.ship_type ? ` 発送：${b.ship_type}` : '', itemId).run();
+  await sheetSale(env, itemId, 'sale');
   return json({ ok: true, ...c });
 }
 
@@ -206,6 +214,7 @@ async function undoSold(itemId, env) {
     env.DB.prepare("UPDATE items SET status = ?, sold_date = NULL, updated_at = datetime('now') WHERE id = ?")
       .bind(item.listed_date ? 'listed' : 'in_stock', itemId),
   ]);
+  await sheetSale(env, itemId, 'unsale');
   return json({ ok: true });
 }
 

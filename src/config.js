@@ -14,6 +14,8 @@ const KEYS = {
 const SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
   'https://www.googleapis.com/auth/gmail.readonly',
+  // 管理表（ブランドせどり管理表）に仕入れ・売れたを書き写すため
+  'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/userinfo.email',
   'openid',
 ];
@@ -145,7 +147,7 @@ async function callback(env, req, url) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.refresh_token) return back(`つなげませんでした（${data.error_description || data.error || res.status}）`);
   const granted = String(data.scope || '');
-  const missing = ['drive.readonly', 'gmail.readonly'].filter((s) => !granted.includes(s));
+  const missing = ['drive.readonly', 'gmail.readonly', 'spreadsheets'].filter((s) => !granted.includes(s));
   await putSetting(env, KEYS.GOOGLE_REFRESH_TOKEN, await seal(env, data.refresh_token));
   const who = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: `Bearer ${data.access_token}` } })
     .then((r) => r.json()).catch(() => ({}));

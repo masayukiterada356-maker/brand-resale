@@ -9,6 +9,7 @@ import { handleSales, breakEven } from './sales.js';
 import { checkGmail } from './gmail.js';
 import { withConfig, handleConfig } from './config.js';
 import { handlePrices } from './prices.js';
+import { handleSheet, queueAndExport, exportToSheet } from './sheet.js';
 import { handleStops } from './stops.js';
 import { handlePush } from './push.js';
 import { handleAuth, isLoggedIn } from './auth.js';
@@ -99,9 +100,13 @@ async function importCommit(req, env) {
     WHERE import_batch_id = ? AND invoice_status IS NULL
       AND (SELECT s.invoice_no FROM suppliers s WHERE s.code = items.supplier_code) IS NOT NULL`).bind(batch.id).run();
 
+  // 併用している管理表（スプレッドシート）へ書き写す
+  const sheet = await queueAndExport(env, batch.id);
+
   return json({
     batch_id: batch.id,
     inserted: rows.length,
+    sheet,
     mgmt_nos: rows.map((r) => r.mgmt_no),
     summary: preview.summary,
   });
@@ -232,6 +237,7 @@ export default {
         if (ps) return ps;
         const st = await handleStops(req, env, url);
         if (st) return st;
+        if (pathname === '/api/sheet') { const sh = await handleSheet(req, env, url); if (sh) return sh; }
         const pc = await handlePrices(req, env, url);
         if (pc) return pc;
         const sr = await handleSales(req, env, url);
@@ -279,6 +285,8 @@ export default {
     }
     // 1回の実行で外へ問い合わせられる数に上限（50回）があるので、ドライブとGmailで分け合う
     ctx.waitUntil(syncDrive(env, { budget: 28 }).catch((e) => console.error('写真の取り込みに失敗', e.message)));
-    ctx.waitUntil(checkGmail(env, { max: 10 }).catch((e) => console.error('Gmailの確認に失敗', e.message)));
+    ctx.waitUntil(checkGmail(env, { max: 10 }).catch((e) => console.error('Gmailの確認に失敗', e.message))
+      .then(() => exportToSheet(env)).then((r) => r.written || r.sales || r.error ? console.log('管理表', JSON.stringify(r)) : null)
+      .catch((e) => console.error('管理表への書き写しに失敗', e.message)));
   },
 };
