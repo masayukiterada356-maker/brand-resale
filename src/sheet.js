@@ -54,6 +54,7 @@ async function gfetch(env, path, init = {}) {
   if (!res.ok) {
     const m = data.error?.message || res.status;
     if (res.status === 403 && /scope|insufficient/i.test(String(m))) throw Object.assign(new Error('スプレッドシートに書く許可がまだありません。設定画面で「Googleとつなぎ直す」を押して、スプレッドシートの許可にチェックを入れてください'), { noScope: true });
+    if (/has not been used|is disabled|SERVICE_DISABLED/i.test(JSON.stringify(data))) throw Object.assign(new Error('Google Cloud で「Google Sheets API」がまだ有効になっていません。Google Cloud の「APIとサービス」で有効にしてください'), { noScope: true });
     throw new Error(`スプレッドシートに書けませんでした（${m}）`);
   }
   return data;
