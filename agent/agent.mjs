@@ -874,6 +874,22 @@ try {
       }
     } finally { await ctx.close(); }
   }
+  else if (cmd === 'peek-delete') {
+    // 「商品を削除する」を押して出てくる確認の窓を記録するだけ（確定のボタンは押さない）（例：node agent.mjs peek-delete <編集画面のURL>）
+    const ctx = await openBrowser(cfg);
+    try {
+      const page = ctx.pages()[0] || await ctx.newPage();
+      page.on('dialog', (d) => { log(`  ブラウザの確認の窓：「${d.message()}」（キャンセルします）`); d.dismiss().catch(() => {}); });
+      await page.goto(process.argv[3], { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(5000);
+      const b = page.locator('button').filter({ hasText: /^\s*商品を削除する\s*$/ }).first();
+      await b.scrollIntoViewIfNeeded(); await b.click(); await page.waitForTimeout(3000);
+      const info = await page.evaluate(() => [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true], dialog')]
+        .filter((d) => d.getClientRects().length)
+        .map((d) => `窓：${(d.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 300)}／ボタン：${[...d.querySelectorAll('button, a, input, label')].map((x) => `${x.tagName}:${(x.innerText || x.value || x.type || '').trim().slice(0, 20)}`).join(', ')}`));
+      log(info.join('\n') || '窓の印のある窓はありません');
+      await screenshot(page, 'peek_delete');
+    } finally { await ctx.close(); }
+  }
   else if (cmd === 'draft-test') {
     // 1件・1つのフリマだけ下書きを作って確かめる（例：npm run draft-test -- mercari）
     const platform = process.argv[3];
