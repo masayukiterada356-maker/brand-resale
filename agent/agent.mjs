@@ -824,6 +824,38 @@ try {
       } finally { await ctx.close(); }
     }
   }
+  else if (cmd === 'relist-finish') {
+    // 新しい出品はできたのに、古い出品が残った時の後始末（例：node agent.mjs relist-finish rakuma <新しい出品のID>）
+    //   新しい出品を読んで、商品名と値段（古い値段＋増額）が合っていれば、古い出品を削除する
+    const platform = process.argv[3], newId = process.argv[4];
+    const release = await takeLock();
+    if (!release) log('ほかの作業が動いているので、あとで試してください');
+    else {
+      const app = new App(cfg);
+      const q = await app.relistQueue({ test: true, platform });
+      const it = q.items[0];
+      if (!it || !newId) log('対象がありません');
+      else {
+        const ctx = await openBrowser(cfg);
+        try {
+          const page = ctx.pages()[0] || await ctx.newPage();
+          const site = SITES[platform];
+          const old = await site.readListing(page, it);
+          const nw = await site.readListing(page, { ...it, external_id: newId, url: '' });
+          const want = old.price + it.increase;
+          log(`古い出品：${old.price}円「${old.title}」／新しい出品：${nw.price}円「${nw.title}」写真${nw.images.length}枚`);
+          if (nw.title !== old.title || nw.price !== want) log(`合わないので、何もしません（新しい出品は ${want}円のはず）`);
+          else {
+            const base = { key: it.key, item_id: it.item_id, old_external_id: it.external_id, test: true };
+            await app.relistResult({ ...base, stage: 'published', new_external_id: newId, title: old.title, old_price: old.price, new_price: want, message: '新しい出品を確かめました' });
+            await site.deleteOld(page, it);
+            await app.relistResult({ ...base, stage: 'deleted', new_external_id: newId });
+            log('古い出品を削除しました');
+          }
+        } finally { await ctx.close(); release(); }
+      }
+    }
+  }
   else if (cmd === 'draft-test') {
     // 1件・1つのフリマだけ下書きを作って確かめる（例：npm run draft-test -- mercari）
     const platform = process.argv[3];
