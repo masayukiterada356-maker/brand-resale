@@ -832,9 +832,11 @@ try {
     if (!release) log('ほかの作業が動いているので、あとで試してください');
     else {
       const app = new App(cfg);
-      const q = await app.relistQueue({ test: true, platform });
+      // 古い出品のIDと在庫の番号（item_id）を付けた時は、それを使う（例：... relist-finish rakuma <新ID> <古いID> <item_id>）
+      const [oldId, itemId] = process.argv.slice(5);
+      const q = oldId ? { items: [{ key: platform, external_id: oldId, item_id: Number(itemId), increase: 2000, url: '' }] } : await app.relistQueue({ test: true, platform });
       const it = q.items[0];
-      if (!it || !newId) log('対象がありません');
+      if (!it || !newId || (oldId && !it.item_id)) log('対象がありません');
       else {
         const ctx = await openBrowser(cfg);
         try {
