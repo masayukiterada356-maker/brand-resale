@@ -227,7 +227,7 @@ async function cmdRun(cfg, { test = false, platform = '' } = {}) {
 // 再出品：出品から20日たった出品を、同じ写真・商品名・説明文で、今の値段＋2,000円で出し直す
 //   ① 古い出品を読む → ② 新しく出品する →（できたら）③ 古い出品を削除する
 //   ③ ができなかった時は古い出品を一時停止にする。それもできなければアプリに「二重に出ています」と知らせる
-async function cmdRelist(cfg, { test = false, platform = '' } = {}) {
+async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false } = {}) {
   const release = await takeLock();
   if (!release) { log('再出品：値下げなどが動いているので、今回はしません'); return; }
   const app = new App(cfg);
@@ -265,6 +265,14 @@ async function cmdRelist(cfg, { test = false, platform = '' } = {}) {
           item_id: it.item_id, mgmt_no: it.mgmt_no, title: old.title, description: old.description,
           brand: old.brand || it.brand || '', condition: old.condition || '目立った傷や汚れなし', category: old.category,
         };
+        if (draftOnly) {
+          // 確かめ用：「出品する」の代わりに下書きに保存して終わる（古い出品には触らない）
+          stage = '下書きに保存する（確かめ用）';
+          await site.createDraft(page, item, { platform: it.key, price, shipping: it.shipping, max_photos: it.max_photos, publish: false }, files, notes);
+          log(`  確かめ用の下書きを保存しました ${notes.join(' / ')}`);
+          await screenshot(page, `relist_draft_${it.mgmt_no}_${it.key}`);
+          continue;
+        }
         stage = '新しく出品する';
         const r = await site.createDraft(page, item, { platform: it.key, price, shipping: it.shipping, max_photos: it.max_photos, publish: true, old_id: it.external_id }, files, notes);
         published = r || {};
@@ -294,7 +302,7 @@ async function cmdRelist(cfg, { test = false, platform = '' } = {}) {
         const msg = String(e.message).split('\n')[0].slice(0, 200);
         log(`  ${stage}で失敗：${msg}（画面の記録：${shot}）`);
         if (notes.length) log(`  （途中の記録：${notes.join(' / ')}）`);
-        if (!published) await app.relistResult({ ...base, stage: 'error', title: it.title, message: [`${stage}：${msg}`, ...notes].join(' / ') }).catch(() => {});
+        if (!published && !draftOnly) await app.relistResult({ ...base, stage: 'error', title: it.title, message: [`${stage}：${msg}`, ...notes].join(' / ') }).catch(() => {});
         if (e instanceof LoginError) throw e;
         if (test && ctx.waitForUserClose) {
           log('  Chromeはそのままにしています。画面を見て確かめてください。古い出品は消していません。終わったらChromeを閉じてください');
@@ -796,9 +804,26 @@ try {
   else if (cmd === 'relist-test') {
     const platform = process.argv[3];
     if (!SITES[platform]) log('フリマの名前を付けてください：mercari / rakuma / yahoo（例：npm run relist-test -- mercari）');
-    else await cmdRelist(cfg, { test: true, platform });
+    else await cmdRelist(cfg, { test: true, platform, draftOnly: process.argv.includes('--draft') });
   }
   else if (cmd === 'relist') await cmdRelist(cfg);
+  else if (cmd === 'relist-read') {
+    // 何も押さずに、再出品で使う古い出品の中身を読んで見せるだけ（例：npm run relist-read -- mercari）
+    const platform = process.argv[3];
+    const app = new App(cfg);
+    const q = await app.relistQueue({ test: true, platform });
+    if (!q.items.length) log('読める出品がありません');
+    else {
+      const ctx = await openBrowser(cfg);
+      try {
+        const page = ctx.pages()[0] || await ctx.newPage();
+        const r = await SITES[platform].readListing(page, q.items[0]);
+        log(JSON.stringify({ mgmt_no: q.items[0].mgmt_no, ...r, description: (r.description || '').slice(0, 80), images: r.images.length, firstImages: r.images.slice(0, 3) }, null, 1));
+        const raw = await page.evaluate(() => [...document.querySelectorAll('[data-testid]')].map((e) => e.getAttribute('data-testid') + '=' + (e.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 80)).filter((x) => /カテゴリ|ブランド|状態|category|brand|condition/i.test(x)).slice(0, 15)).catch(() => []);
+        log('画面の目印：\n' + raw.join('\n'));
+      } finally { await ctx.close(); }
+    }
+  }
   else if (cmd === 'draft-test') {
     // 1件・1つのフリマだけ下書きを作って確かめる（例：npm run draft-test -- mercari）
     const platform = process.argv[3];

@@ -5,6 +5,7 @@ import {
   ensureLoggedIn, fillField, walkTree, clickDraftButton,
   pause, firstVisible, byText, bestMatch, StepError,
 } from './common.mjs';
+import { bestBrand } from '../lib/util.mjs';
 import { norm, log } from '../lib/util.mjs';
 
 export const name = 'ヤフーフリマ';
@@ -251,7 +252,7 @@ export async function createDraft(page, item, p, files, notes) {
       await pause(2000, 2800);
       const vis = await newOptions(page, before);
       const texts = await Promise.all(vis.map((o) => o.innerText().catch(() => '')));
-      const i = bestMatch(item.brand, texts);
+      const i = bestBrand(item.brand, texts);
       if (i < 0) throw new StepError('ブランド', `「${item.brand}」が候補にありません`);
       await vis[i].click();
       await pause(800, 1500);

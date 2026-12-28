@@ -4,6 +4,7 @@ import {
   ensureLoggedIn, fillField, chooseSelect, walkTree, clickDraftButton,
   pause, firstVisible, byText, bestMatch, StepError,
 } from './common.mjs';
+import { bestBrand } from '../lib/util.mjs';
 
 export const name = 'メルカリ';
 const ID = /\/item\/(m\d{6,})/;
@@ -91,7 +92,7 @@ export async function createDraft(page, item, p, files, notes) {
         if (await o.isVisible().catch(() => false)) opts.push(o);
       }
       const texts = await Promise.all(opts.map((o) => o.innerText().catch(() => '')));
-      const i = bestMatch(item.brand, texts);
+      const i = bestBrand(item.brand, texts);
       if (i < 0) throw new StepError('ブランド', `「${item.brand}」が候補にありません`);
       await opts[i].click();
       await pause(1800, 2800);
@@ -117,9 +118,10 @@ export async function createDraft(page, item, p, files, notes) {
   }
   await backToCreate(page);
 
-  // 配送の方法：らくらくメルカリ便 →「更新する」
+  // 配送の方法：らくらくメルカリ便 →「更新する」。戻った後、選べたかを確かめる
   try {
-    if (await openPicker(page, '配送の方法', '/sell/shipping_methods')) {
+    if (!(await openPicker(page, '配送の方法', '/sell/shipping_methods'))) throw new StepError('配送の方法', '選ぶ場所が見つかりません');
+    {
       const want = page.getByText(p.shipping.method, { exact: false }).first();
       if (await want.isVisible().catch(() => false)) { await want.click(); await pause(800, 1500); }
       const radio = page.locator('input[name="selectedShippingMethod"]:checked');
@@ -129,9 +131,14 @@ export async function createDraft(page, item, p, files, notes) {
       }
       const up = await byText(page, 'button', '更新する');
       if (!up) throw new StepError('配送の方法', '「更新する」ボタンが見つかりません');
-      await up.click();
+      await up.click({ timeout: 10000 }).catch(() => up.dispatchEvent('click'));
+      await page.waitForURL((u) => /\/sell\/create/.test(String(u)), { timeout: 10000 }).catch(() => {});
       await pause(1800, 2800);
     }
+    await backToCreate(page);
+    const shown = (await page.locator('a[href*="/sell/shipping_methods"]').first().innerText().catch(() => '')).trim();
+    if (!shown || /選択する/.test(shown)) throw new StepError('配送の方法', `選べていません（画面：${shown || 'なし'}）`);
+    notes.push(`配送：${shown.replace(/\s+/g, ' ').slice(0, 30)}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
   }

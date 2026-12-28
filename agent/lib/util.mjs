@@ -41,6 +41,21 @@ export function bestMatch(target, options) {
   return score >= 0.5 ? best : -1;
 }
 
+// ブランドの候補から選ぶ（似た名前の別ブランドを選ばないよう、あいまいには選ばない）
+//   ① 候補（または「エルメス / HERMES」のような候補の一部）がぴったり同じ
+//   ② 候補の中に、目当てが「1つの言葉として」入っている（thermes の中の hermes は×）
+export function bestBrand(target, options) {
+  const t = norm(target);
+  if (!t || !options.length) return -1;
+  const parts = (o) => [o, ...String(o ?? '').split(/[\n/／|｜]+/)].map(norm).filter(Boolean);
+  let i = options.findIndex((o) => parts(o).includes(t));
+  if (i >= 0) return i;
+  const raw = String(target).normalize('NFKC').toLowerCase().trim();
+  const re = new RegExp(`(^|[^a-z0-9])${escapeRe(raw)}($|[^a-z0-9])`);
+  i = options.findIndex((o) => re.test(String(o ?? '').normalize('NFKC').toLowerCase()));
+  return i;
+}
+
 // 画面に出ている要素の中から、文字が一致する最初のものを探す
 export async function byText(page, selector, text, { exact = true } = {}) {
   const loc = page.locator(selector).filter({ hasText: exact ? new RegExp(`^\\s*${escapeRe(text)}\\s*$`) : text });
