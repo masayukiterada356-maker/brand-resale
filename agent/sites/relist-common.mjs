@@ -131,8 +131,12 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
   if (!first) throw new StepError('出品', `「${texts.join('」「')}」のボタンが見つかりません`);
   await first.b.scrollIntoViewIfNeeded().catch(() => {});
   await pause(600, 1200);
-  await first.b.click({ timeout: 10000 }).catch(() => first.b.dispatchEvent('click'));
-  log(`  「${first.label}」を押しました`);
+  let how = '';
+  await first.b.click({ timeout: 10000 }).catch(async (e) => {
+    how = `（ふつうに押せず直接伝えました：${String(e.message).split('\n')[0].slice(0, 80)}）`;
+    await first.b.dispatchEvent('click');
+  });
+  log(`  「${first.label}」を押しました${how}`);
 
   const startAt = Date.now();
   const end = startAt + 90000;

@@ -320,8 +320,17 @@ export async function createDraft(page, item, p, files, notes) {
   };
   // 再出品の時だけ「出品する」を押す（MASAさんの許可）
   if (p.publish) {
-    return publishForm(page, notes, { formUrl: /\/item\/add|\/edit/, texts: ['出品する', '確認する'], confirmTexts: ['出品する', 'この内容で出品する'],
-      idPattern: /\/item\/(z\d{6,})/, oldId: p.old_id });
+    page.on('response', onRes);
+    try {
+      return await publishForm(page, notes, { formUrl: /\/item\/add|\/edit/, texts: ['出品する', '確認する'], confirmTexts: ['出品する', 'この内容で出品する'],
+        idPattern: /\/item\/(z\d{6,})/, oldId: p.old_id });
+    } catch (e) {
+      const toast = await evalTop(page, (onTop) => [...document.querySelectorAll('body *')]
+        .filter((e) => e.children.length === 0 && onTop(e) && /エラー|できません|してください|失敗|確認/.test(e.innerText || ''))
+        .map((e) => e.innerText.trim()).filter((t) => t.length < 100).slice(0, 4).join('／'), {}).catch(() => '');
+      log(`  ヤフー：押した後の送信 ${sent.length}件 ${sent.join(' ｜ ') || '（何も送っていません）'}${toast ? '／画面：' + toast : ''}`);
+      throw e;
+    } finally { page.off('response', onRes); }
   }
   page.on('response', onRes);
   await clickDraftButton(page, '下書き保存');
