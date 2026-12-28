@@ -193,14 +193,18 @@ export async function deleteListing(page, { openEdit, itemUrl, deleteTexts = ['�
   if (!/削除/.test(label) || /出品する|下書き/.test(label)) throw new StepError('削除', `押そうとしたボタンが削除ではありません（${label}）`);
   await btn.scrollIntoViewIfNeeded().catch(() => {});
   await pause(600, 1200);
+  // 「本当に削除しますか？」のブラウザの確認の窓が出たら「OK」
+  const onDialog = (d) => { if (/削除/.test(d.message())) d.accept().catch(() => {}); else d.dismiss().catch(() => {}); };
+  page.on('dialog', onDialog);
   await btn.click({ timeout: 10000 }).catch(() => btn.dispatchEvent('click'));
-  await sleep(2000);
+  await sleep(3000);
   // 確認（「削除する」「OK」「はい」）
   for (const t of ['削除する', 'OK', 'はい', '削除']) {
     const ok = await byText(page, '[role="dialog"] button, [role="alertdialog"] button, dialog button, button', t);
     if (ok) { await ok.click({ timeout: 8000 }).catch(() => ok.dispatchEvent('click')); break; }
   }
   await sleep(4000);
+  page.off('dialog', onDialog);
   // 消えたかを確かめる
   const res = await page.goto(itemUrl(old.external_id), { waitUntil: 'domcontentloaded' }).catch(() => null);
   await pause(2500, 3500);

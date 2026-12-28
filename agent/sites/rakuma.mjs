@@ -195,7 +195,9 @@ export async function readListing(page, old) {
 
 export function deleteOld(page, old) {
   return deleteListing(page, {
-    openEdit: (p, o) => p.goto(editUrl(o.external_id), { waitUntil: 'domcontentloaded' }),
+    // 削除は、編集画面ではなく商品の画面にある
+    openEdit: (p, o) => p.goto(itemUrl(o.external_id), { waitUntil: 'domcontentloaded' }),
+    deleteTexts: ['削除する'],
     itemUrl,
   }, old);
 }
