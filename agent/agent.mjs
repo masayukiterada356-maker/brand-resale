@@ -856,6 +856,22 @@ try {
       }
     }
   }
+  else if (cmd === 'peek') {
+    // 読むだけ：画面を開いて、削除・停止などのボタンと画面の記録を残す（何も押さない）（例：node agent.mjs peek <URL> ...）
+    const ctx = await openBrowser(cfg);
+    try {
+      const page = ctx.pages()[0] || await ctx.newPage();
+      for (const u of process.argv.slice(3)) {
+        await page.goto(u, { waitUntil: 'domcontentloaded' }); await pause(3500, 4500);
+        const b = await page.evaluate(() => [...document.querySelectorAll('button, a, input[type=submit], [role=button], [role=menuitem], li')]
+          .filter((e) => e.getClientRects().length)
+          .map((e) => `${e.tagName}:${(e.innerText || e.value || e.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40)}${e.getAttribute('href') ? ' → ' + e.getAttribute('href').slice(0, 70) : ''}`)
+          .filter((x) => /削除|停止|取り消|取消|編集|delete|…|・・・|その他|メニュー/i.test(x)).slice(0, 40));
+        log(`== ${page.url()}\n${b.join('\n')}`);
+        await screenshot(page, 'peek');
+      }
+    } finally { await ctx.close(); }
+  }
   else if (cmd === 'draft-test') {
     // 1件・1つのフリマだけ下書きを作って確かめる（例：npm run draft-test -- mercari）
     const platform = process.argv[3];
