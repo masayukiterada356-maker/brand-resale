@@ -321,6 +321,13 @@ export async function createDraft(page, item, p, files, notes) {
   // 再出品の時だけ「出品する」を押す（MASAさんの許可）
   if (p.publish) {
     page.on('response', onRes);
+    // 押した後の、画面の中のエラーと、送ったもの全部（GETも）を記録する
+    const errs = [], reqs = [];
+    const onErr = (e) => errs.push(`例外 ${String(e.message || e).slice(0, 150)}`);
+    const onCon = (m) => { if (m.type() === 'error' || m.type() === 'warning') errs.push(`${m.type()} ${m.text().slice(0, 150)}`); };
+    const onReq = (r) => { if (!/\.(png|jpe?g|gif|webp|svg|css|woff2?)(\?|$)/.test(r.url())) reqs.push(`${r.method()} ${r.url().slice(0, 100)}`); };
+    page.on('pageerror', onErr); page.on('console', onCon); page.on('request', onReq);
+    const showDiag = () => { log(`  ヤフー：画面の中のエラー ${errs.slice(-6).join(' ｜ ') || 'なし'}`); log(`  ヤフー：送ったもの ${reqs.slice(0, 12).join(' ｜ ') || 'なし'}`); };
     try {
       return await publishForm(page, notes, { formUrl: /\/item\/add|\/edit/, texts: ['出品する', '確認する'], confirmTexts: ['出品する', 'この内容で出品する'],
         idPattern: /\/item\/(z\d{6,})/, oldId: p.old_id });
@@ -336,8 +343,9 @@ export async function createDraft(page, item, p, files, notes) {
         .map((b) => `type=${b.type} disabled=${b.disabled} form=${!!b.form} ${b.getAttribute('aria-disabled') || ''}`)).catch(() => []);
       log(`  ヤフー：押した後の送信 ${sent.length}件 ${sent.join(' ｜ ') || '（何も送っていません）'}${toast ? '／画面：' + toast : ''}`);
       log(`  ヤフー：引っかかっている欄 ${invalid.join(' ｜ ') || 'なし'}／出品するボタン ${btnInfo.join(' ｜ ')}`);
+      showDiag();
       throw e;
-    } finally { page.off('response', onRes); }
+    } finally { page.off('response', onRes); page.off('pageerror', onErr); page.off('console', onCon); page.off('request', onReq); }
   }
   page.on('response', onRes);
   await clickDraftButton(page, '下書き保存');
