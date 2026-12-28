@@ -220,10 +220,26 @@ export async function deleteListing(page, { openEdit, itemUrl, deleteTexts = ['�
   await btn.click({ timeout: 10000 }).catch(() => btn.dispatchEvent('click'));
   await sleep(3000);
   // 確認（「削除する」「OK」「はい」）
-  for (const t of ['削除する', 'OK', 'はい', '削除']) {
-    const ok = await byText(page, '[role="dialog"] button, [role="alertdialog"] button, dialog button, button', t);
-    if (ok) { await ok.click({ timeout: 8000 }).catch(() => ok.dispatchEvent('click')); break; }
+  //   まず出てきた確認の窓の中だけを探す（画面にある別の「削除」ボタンを押さないため）
+  const inDialog = '[role="dialog"] button, [role="alertdialog"] button, dialog button, [aria-modal="true"] button';
+  let confirmed = '';
+  for (const t of ['削除する', '商品を削除する', 'OK', 'はい', '削除']) {
+    const ok = await byText(page, inDialog, t);
+    if (ok) { confirmed = t; await ok.click({ timeout: 8000 }).catch(() => ok.dispatchEvent('click')); break; }
   }
+  if (!confirmed) {
+    // 窓の印がない作りの時：あとから出てきたボタンのうち、最後のもの（ふつう窓は画面の最後に足される）
+    for (const t of ['削除する', 'OK', 'はい']) {
+      const all = page.locator('button').filter({ hasText: new RegExp(`^\\s*${t}\\s*$`) });
+      const n = await all.count();
+      for (let i = n - 1; i >= 0; i--) {
+        const b = all.nth(i);
+        if (await b.isVisible().catch(() => false)) { confirmed = t; await b.click({ timeout: 8000 }).catch(() => b.dispatchEvent('click')); break; }
+      }
+      if (confirmed) break;
+    }
+  }
+  log(`  削除：「${label}」→ 確認「${confirmed || '（窓なし）'}」`);
   await sleep(4000);
   page.off('dialog', onDialog);
   // 消えたかを確かめる

@@ -8,6 +8,11 @@ import { sameTitle } from './prices.js';
 export const KEY = { 'メルカリ': 'mercari', 'ラクマ': 'rakuma', 'ヤフーフリマ': 'yahoo' };
 const NAME = Object.fromEntries(Object.entries(KEY).map(([n, k]) => [k, n]));
 const DEFAULTS = { relist_days: 20, relist_increase: 2000, relist_per_day: 3 };
+// フリマごとの再出品の時刻（日本時間・この時刻を過ぎたらPCが動かす）
+const DEFAULT_TIME = { mercari: '10:00', rakuma: '10:30', yahoo: '11:00' };
+const okTime = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(t || ''));
+const pad = (t) => String(t).padStart(5, '0');
+const nowJstHHMM = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 const fail = (message, status = 400) => json({ error: message }, status);
 
@@ -19,6 +24,11 @@ export async function relistSettings(env) {
     days: num('relist_days'), increase: num('relist_increase'), per_day: num('relist_per_day'),
     off: s.relist_off === '1',
     ok: Object.fromEntries(Object.keys(NAME).map((k) => [k, s[`relist_ok_${k}`] === '1'])),
+    time: Object.fromEntries(Object.keys(NAME).map((k) => [k, okTime(s[`relist_time_${k}`]) ? pad(s[`relist_time_${k}`]) : DEFAULT_TIME[k]])),
+    per: Object.fromEntries(Object.keys(NAME).map((k) => {
+      const v = s[`relist_per_day_${k}`];
+      return [k, v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : num('relist_per_day')];
+    })),
   };
 }
 
@@ -39,13 +49,14 @@ async function queue(env, url) {
   const skipped = {};
   for (const k of keys) {
     if (!test && (s.off || !s.ok[k])) { skipped[k] = s.off ? '止めています' : 'まだ試していません（relist-test）'; continue; }
+    if (!test && nowJstHHMM() < s.time[k]) { skipped[k] = `${s.time[k]}からです`; continue; }
     const platform = NAME[k];
     let room = 1;
     if (!test) {
       const done = await env.DB.prepare(`SELECT COUNT(*) AS n FROM relists WHERE platform = ? AND test = 0 AND status != 'error' AND created_at >= ?`)
         .bind(platform, todayStartUtc()).first();
-      room = Math.max(0, s.per_day - (done?.n || 0));
-      if (!room) { skipped[k] = `今日の分（${s.per_day}件）は終わりました`; continue; }
+      room = Math.max(0, s.per[k] - (done?.n || 0));
+      if (!room) { skipped[k] = `今日の分（${s.per[k]}件）は終わりました`; continue; }
     }
     const { results } = await env.DB.prepare(`SELECT pl.platform, pl.external_id, pl.url, pl.price, pl.title, pl.first_seen_at,
           i.id AS item_id, i.mgmt_no, i.brand
@@ -128,8 +139,14 @@ export async function handleRelist(req, env, url) {
     const b = await req.json().catch(() => ({}));
     const put = (k, v) => env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, String(v)).run();
     if (typeof b.off === 'boolean') await put('relist_off', b.off ? '1' : '0');
-    for (const k of ['relist_days', 'relist_increase', 'relist_per_day']) {
-      if (b[k] !== undefined && Number.isFinite(Number(b[k])) && Number(b[k]) >= 0) await put(k, Math.round(Number(b[k])));
+    for (const k of ['relist_days', 'relist_increase', 'relist_per_day', ...Object.keys(NAME).map((x) => `relist_per_day_${x}`)]) {
+      if (b[k] !== undefined && b[k] !== '' && Number.isFinite(Number(b[k])) && Number(b[k]) >= 0) await put(k, Math.round(Number(b[k])));
+    }
+    for (const x of Object.keys(NAME)) {
+      const t = b[`relist_time_${x}`];
+      if (t === undefined) continue;
+      if (!okTime(t)) return fail('時刻は 10:00 のように入れてください');
+      await put(`relist_time_${x}`, pad(t));
     }
   }
   const s = await relistSettings(env);

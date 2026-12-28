@@ -29,6 +29,8 @@ Write-Host "タスクスケジューラーに「フリマ下書き作成」（�
 # PCが動いていなかった日のために、ログインした時にも開始する（遅れたラクマ・ヤフーフリマを取り戻す）
 $bat2 = Join-Path $PSScriptRoot "run-price.bat"
 schtasks /Create /F /TN "フリマ値下げ" /SC DAILY /ST 19:00 /TR "wscript.exe `"$vbs`" run-price.bat" | Out-Null
+# 再出品：30分ごとにアプリに聞いて、フリマごとに決めた時刻を過ぎていたら動く
+schtasks /Create /F /TN "フリマ再出品" /SC MINUTE /MO 30 /TR "wscript.exe `"$vbs`" run-relist.bat" | Out-Null
 # PCにログインした時：止め忘れのチェック → 値下げの取り戻し
 $bat3 = Join-Path $PSScriptRoot "run-startup.bat"
 # 前の版で作った古い名前のタスクがあれば消す（無くてもエラーで止めない）

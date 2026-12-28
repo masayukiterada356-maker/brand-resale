@@ -308,6 +308,14 @@ export async function createDraft(page, item, p, files, notes) {
   } catch (e) { notes.push(`要確認 発送の日数・地域：${e.message}`); }
 
   await fillField(page, '販売価格', ['input[type="tel"]'], p.price);
+  // 値段の欄から離れて、販売手数料の計算（royalty）が終わるのを待つ
+  //   ここで待たないと、「出品する」を押した時に計算が始まって画面が動き、押したことにならない
+  {
+    const fee = page.waitForResponse((r) => /\/items\/royalty/.test(r.url()), { timeout: 8000 }).catch(() => null);
+    await page.locator('input[type="tel"]').first().press('Tab').catch(() => {});
+    await fee;
+    await pause(2000, 3000);
+  }
 
   // 押した後にヤフーへ送った内容と返事を記録する（保存されない理由が画面に出ないため）
   const sent = [];
@@ -328,9 +336,19 @@ export async function createDraft(page, item, p, files, notes) {
     const onReq = (r) => { if (!/\.(png|jpe?g|gif|webp|svg|css|woff2?)(\?|$)/.test(r.url())) reqs.push(`${r.method()} ${r.url().slice(0, 100)}`); };
     page.on('pageerror', onErr); page.on('console', onCon); page.on('request', onReq);
     const showDiag = () => { log(`  ヤフー：画面の中のエラー ${errs.slice(-6).join(' ｜ ') || 'なし'}`); log(`  ヤフー：送ったもの ${reqs.slice(0, 12).join(' ｜ ') || 'なし'}`); };
+    const opts = { formUrl: /\/item\/add|\/edit/, texts: ['出品する', '確認する'], confirmTexts: ['出品する', 'この内容で出品する'],
+      idPattern: /\/item\/(z\d{6,})/, oldId: p.old_id };
     try {
-      return await publishForm(page, notes, { formUrl: /\/item\/add|\/edit/, texts: ['出品する', '確認する'], confirmTexts: ['出品する', 'この内容で出品する'],
-        idPattern: /\/item\/(z\d{6,})/, oldId: p.old_id });
+      try {
+        return await publishForm(page, notes, opts);
+      } catch (e) {
+        // ヤフーに何も送っていない（＝出品されていない）時だけ、もう1回押す
+        const posted = reqs.some((r) => /^(POST|PUT)/.test(r) && !/royalty|log|beacon|analytics/i.test(r));
+        if (posted || !/\/item\/add|\/edit/.test(page.url())) throw e;
+        log('  ヤフー：押したことになっていなかったので、もう1回押します');
+        await pause(2000, 3000);
+        return await publishForm(page, notes, opts);
+      }
     } catch (e) {
       const toast = await evalTop(page, (onTop) => [...document.querySelectorAll('body *')]
         .filter((e) => e.children.length === 0 && onTop(e) && /エラー|できません|してください|失敗|確認/.test(e.innerText || ''))

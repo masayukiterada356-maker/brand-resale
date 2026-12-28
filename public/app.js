@@ -1295,12 +1295,16 @@ async function viewSettings() {
     <div class="card">
       <div class="lhead"><h2>自動の再出品</h2><span class="chip" id="rl-chip">…</span></div>
       <p class="note" style="margin-top:0">出品から決めた日数がたった出品を、同じ写真・商品名・説明文で、今の値段に足して出し直します（新しく出品してから古い出品を削除）。値下げは新しい出品で続きます。
-        フリマごとに、自宅PCで「npm run relist-test -- mercari」（rakuma / yahoo）で1回ためして、うまくいったら毎晩の自動に入ります。</p>
-      <div class="drow" style="grid-template-columns:1fr 1fr 1fr;gap:8px">
+        フリマごとに決めた時刻を過ぎると、自宅PCが動かします（PCは30分ごとに確かめます。スリープ中に過ぎた時は、起きてから動きます）。</p>
+      <div class="drow" style="grid-template-columns:1fr 1fr;gap:8px">
         <label class="field"><span>出品から（日）</span><input type="number" id="rl-days" class="num" min="1"></label>
         <label class="field"><span>足す金額（円）</span><input type="number" id="rl-inc" class="num" min="0" step="100"></label>
-        <label class="field"><span>1日に（件・フリマごと）</span><input type="number" id="rl-per" class="num" min="0"></label>
       </div>
+      ${[['mercari', 'メルカリ'], ['rakuma', 'ラクマ'], ['yahoo', 'ヤフーフリマ']].map(([k, n]) => `
+      <div class="drow" style="grid-template-columns:1fr 1fr;gap:8px">
+        <label class="field"><span>${n}：時刻</span><input type="time" id="rl-time-${k}" class="num"></label>
+        <label class="field"><span>${n}：1日に（件）</span><input type="number" id="rl-per-${k}" class="num" min="0"></label>
+      </div>`).join('')}
       <button class="btn ghost" id="rl-save">保存</button>
       <button class="btn ghost" id="rl-off" style="margin-top:8px"></button>
       <div id="rl-out" class="note"></div>
@@ -1376,14 +1380,17 @@ async function viewSettings() {
     const st = r.settings;
     document.getElementById('rl-days').value = st.days;
     document.getElementById('rl-inc').value = st.increase;
-    document.getElementById('rl-per').value = st.per_day;
+    for (const k of ['mercari', 'rakuma', 'yahoo']) {
+      document.getElementById(`rl-time-${k}`).value = st.time[k];
+      document.getElementById(`rl-per-${k}`).value = st.per[k];
+    }
     const okNames = [['mercari', 'メルカリ'], ['rakuma', 'ラクマ'], ['yahoo', 'ヤフーフリマ']];
     const chip = document.getElementById('rl-chip');
     chip.className = 'chip ' + (st.off ? 'conflict' : 'ok');
     chip.textContent = st.off ? '止めています' : '動いています';
     const label = { done: '済み', published: '出品済み・古いのは削除待ち', stopped: '古いのは一時停止', dup: '古い出品が残っています', error: '失敗（古い出品はそのまま）' };
     document.getElementById('rl-out').innerHTML = [
-      okNames.map(([k, n]) => `${n}：${st.ok[k] ? '毎晩の自動に入っています' : 'まだ試していません'}（20日以上 ${r.waiting[n] || 0}件）`).join('<br>'),
+      okNames.map(([k, n]) => `${n}：${st.ok[k] ? `毎日${st.time[k]}から・${st.per[k]}件まで` : 'まだ試していません（自動に入っていません）'}（${st.days}日以上 ${r.waiting[n] || 0}件）`).join('<br>'),
       ...r.recent.map((x) => `${esc((x.created_at || '').slice(5, 16))} ${esc(x.platform)} ${esc(x.mgmt_no || '')} ${x.old_price ? yen(x.old_price) + '→' + yen(x.new_price) : ''} <b>${esc(label[x.status] || x.status)}</b>${x.message ? '・' + esc(x.message) : ''}`),
     ].join('<br>');
     const off = document.getElementById('rl-off');
@@ -1391,8 +1398,12 @@ async function viewSettings() {
     off.onclick = () => loadRelist({ off: !st.off });
   };
   document.getElementById('rl-save').addEventListener('click', async () => {
-    await loadRelist({ relist_days: document.getElementById('rl-days').value, relist_increase: document.getElementById('rl-inc').value, relist_per_day: document.getElementById('rl-per').value });
-    toast('保存しました');
+    const b = { relist_days: document.getElementById('rl-days').value, relist_increase: document.getElementById('rl-inc').value };
+    for (const k of ['mercari', 'rakuma', 'yahoo']) {
+      b[`relist_time_${k}`] = document.getElementById(`rl-time-${k}`).value;
+      b[`relist_per_day_${k}`] = document.getElementById(`rl-per-${k}`).value;
+    }
+    try { await api('/api/relist', { method: 'POST', body: JSON.stringify(b) }); await loadRelist(); toast('保存しました'); } catch (e) { toast(e.message); }
   });
   loadRelist();
 
