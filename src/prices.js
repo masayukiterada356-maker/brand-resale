@@ -109,8 +109,8 @@ async function receiveListings(req, env) {
       if (c[0] && (c[0].exact || (c[0].score >= AUTO_LINK_SCORE && c[0].score - (c[1]?.score ?? 0) >= AUTO_LINK_GAP))) itemId = c[0].id;
       else cands = c;
     }
-    await env.DB.prepare(`INSERT INTO platform_listings (platform, external_id, item_id, title, price, url, status, candidates_json, last_seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    await env.DB.prepare(`INSERT INTO platform_listings (platform, external_id, item_id, title, price, url, status, candidates_json, last_seen_at, first_seen_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
         ON CONFLICT(platform, external_id) DO UPDATE SET item_id = COALESCE(platform_listings.item_id, excluded.item_id),
           title = excluded.title, price = COALESCE(excluded.price, platform_listings.price), url = excluded.url,
           status = CASE WHEN platform_listings.status = 'ignored' THEN 'ignored' ELSE excluded.status END,
@@ -122,6 +122,9 @@ async function receiveListings(req, env) {
       linked++;
       await env.DB.prepare('INSERT OR IGNORE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(platform, id, itemId).run();
       await propagateLink(env, platform, l.title, itemId);
+      // フリマに出ているのに「未出品」のままの商品は「出品中」にする（museや手で出品した時も）
+      if (!l.paused) await env.DB.prepare(`UPDATE items SET status = 'listed', listed_date = COALESCE(listed_date, date('now', '+9 hours')),
+          updated_at = datetime('now') WHERE id = ? AND status = 'in_stock'`).bind(itemId).run();
     } else unlinked++;
   }
   // 一覧になかったもの＝売れた・止めた・消した
@@ -276,6 +279,8 @@ async function link(req, env) {
     // 付け替えの時は前の結び付けを消して入れ直す
     env.DB.prepare('INSERT OR REPLACE INTO platform_items (platform, external_id, item_id) VALUES (?, ?, ?)').bind(b.platform, b.external_id, itemId),
     env.DB.prepare('DELETE FROM link_rejects WHERE platform = ? AND external_id = ? AND item_id = ?').bind(b.platform, b.external_id, itemId),
+    env.DB.prepare(`UPDATE items SET status = 'listed', listed_date = COALESCE(listed_date, date('now', '+9 hours')), updated_at = datetime('now')
+        WHERE id = ? AND status = 'in_stock'`).bind(itemId),
   ]);
   const row = await env.DB.prepare('SELECT title FROM platform_listings WHERE platform = ? AND external_id = ?').bind(b.platform, b.external_id).first();
   const also = row ? await propagateLink(env, b.platform, row.title, itemId) : 0;
