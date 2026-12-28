@@ -304,7 +304,7 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false }
         if (notes.length) log(`  （途中の記録：${notes.join(' / ')}）`);
         if (!published && !draftOnly) await app.relistResult({ ...base, stage: 'error', title: it.title, message: [`${stage}：${msg}`, ...notes].join(' / ') }).catch(() => {});
         if (e instanceof LoginError) throw e;
-        if (test && ctx.waitForUserClose) {
+        if (test && ctx.waitForUserClose && !process.argv.includes('--no-wait')) {
           log('  Chromeはそのままにしています。画面を見て確かめてください。古い出品は消していません。終わったらChromeを閉じてください');
           await ctx.waitForUserClose();
           ctx = null;
