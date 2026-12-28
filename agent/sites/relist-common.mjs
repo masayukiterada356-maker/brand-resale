@@ -131,15 +131,29 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
   if (!first) throw new StepError('出品', `「${texts.join('」「')}」のボタンが見つかりません`);
   await first.b.scrollIntoViewIfNeeded().catch(() => {});
   await pause(600, 1200);
+  // 人が押す確かめ（--manual）：ボタンは押さずに、MASAさんが押すのを待つ
+  const manual = process.argv.includes('--manual');
   let how = '';
+  if (manual) {
+    await first.b.evaluate((b) => { b.style.outline = '6px solid #1e90ff'; b.style.outlineOffset = '4px'; }).catch(() => {});
+    log('  ★ 青い枠の「出品する」を、Chromeの画面で1回だけ押してください（7分待ちます）');
+    const until = Date.now() + 7 * 60e3;
+    while (Date.now() < until) {
+      await sleep(2500);
+      const url = page.url();
+      const body = await page.locator('body').innerText().catch(() => '');
+      const idInUrl = (idPattern.exec(url) || [])[1];
+      if (DONE_TEXT.test(body) || (idInUrl && idInUrl !== oldId && !formUrl.test(url))) break;
+    }
+  } else
   await first.b.click({ timeout: 10000 }).catch(async (e) => {
     how = `（ふつうに押せず直接伝えました：${String(e.message).split('\n')[0].slice(0, 80)}）`;
     await first.b.dispatchEvent('click');
   });
-  log(`  「${first.label}」を押しました${how}`);
+  if (!manual) log(`  「${first.label}」を押しました${how}`);
 
   const startAt = Date.now();
-  const end = startAt + 90000;
+  const end = startAt + (manual ? 15000 : 90000);
   let clicked = 0;
   while (Date.now() < end) {
     await sleep(2500);
@@ -158,7 +172,7 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
     }
     // まだ出品の画面のまま：入力のエラーが出ていれば、すぐやめる（同じ「出品する」を押し直さない）
     const onForm = formUrl.test(url);
-    if (onForm && Date.now() - startAt > 6000) {
+    if (onForm && !manual && Date.now() - startAt > 6000) {
       // 赤い文字のエラーだけ（「選択してください」と書いてあるだけの空欄は数えない）
       const err = await page.evaluate(() => [...document.querySelectorAll('p, span, div')]
         .filter((e) => {
@@ -175,7 +189,7 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
     for (const c of confirmChecks) if (await checkBoxByText(page, c)) await pause(400, 800);
     // 最初に「確認する」を押した時（ラクマなど）は、確認の画面の「出品する」を押してよい。最初が「出品する」なら、確認の窓の中だけ
     const twoStep = /確認/.test(first.label);
-    const next = clicked < 2 ? await publishButton(page, confirmTexts, onForm && !twoStep ? '[role="dialog"] button, [role="alertdialog"] button, dialog button' : undefined) : null;
+    const next = clicked < 2 && !manual ? await publishButton(page, confirmTexts, onForm && !twoStep ? '[role="dialog"] button, [role="alertdialog"] button, dialog button' : undefined) : null;
     if (next) {
       await next.b.scrollIntoViewIfNeeded().catch(() => {});
       await pause(600, 1200);
