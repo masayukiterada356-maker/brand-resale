@@ -50,7 +50,7 @@ async function queue(env, url) {
     const { results } = await env.DB.prepare(`SELECT pl.platform, pl.external_id, pl.url, pl.price, pl.title, pl.first_seen_at,
           i.id AS item_id, i.mgmt_no, i.brand
         FROM platform_listings pl JOIN items i ON i.id = pl.item_id
-        WHERE pl.platform = ? AND pl.status = 'active' AND i.status != 'sold' AND pl.price IS NOT NULL
+        WHERE pl.platform = ? AND pl.status = 'active' AND i.status != 'sold' AND pl.price IS NOT NULL AND pl.price > 0
           AND julianday('now') - julianday(pl.first_seen_at) >= ?
           AND NOT EXISTS (SELECT 1 FROM stop_tasks st WHERE st.item_id = i.id AND st.status = 'pending')
           AND NOT EXISTS (SELECT 1 FROM relists r WHERE r.platform = pl.platform AND r.old_external_id = pl.external_id
