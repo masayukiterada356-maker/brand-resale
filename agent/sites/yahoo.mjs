@@ -446,6 +446,7 @@ export async function readListing(page, old) {
     pattern: /images\.auctions\.yahoo\.co\.jp\/image\/.*\/([^/?#]+\.(?:jpe?g|png|webp))/i,
     toFull: (m, src) => src,
     oldId: old.external_id,
+    skipLinked: true,
   });
   await openEditFromItem(page, old);
   await pause(3000, 4500);

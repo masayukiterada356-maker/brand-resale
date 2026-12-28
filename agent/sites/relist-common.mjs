@@ -43,15 +43,17 @@ export async function readLabels(page) {
 }
 
 // 商品ページの写真のURL（大きい写真だけ・同じ写真は1回・ほかの商品へのリンクの中の写真は除く）
-export async function readImageUrls(page, { pattern, toFull, oldId }) {
+export async function readImageUrls(page, { pattern, toFull, oldId, skipLinked = false }) {
   // 写真の一覧（サムネイルの列）を全部読み込ませるため、少し下まで見る
   await page.mouse.wheel(0, 600).catch(() => {});
   await sleep(1500);
-  const list = await page.evaluate((old) => [...document.querySelectorAll('img, source')].map((e) => {
+  //   skipLinked：リンクの中の写真は全部除く（ヤフーはページの下に「ヤフオク!の商品」の写真が並ぶ）
+  const list = await page.evaluate(([old, skip]) => [...document.querySelectorAll('img, source')].map((e) => {
     const a = e.closest('a');
     const href = a ? a.href : '';
-    return { src: e.currentSrc || e.src || (e.srcset || '').split(' ')[0] || '', w: e.naturalWidth || 0, other: !!href && !href.includes(old) && /\/item\//.test(href) };
-  }), oldId).catch(() => []);
+    return { src: e.currentSrc || e.src || (e.srcset || '').split(' ')[0] || '', w: e.naturalWidth || 0,
+      other: !!href && !href.includes(old) && (skip || /\/item\//.test(href)) };
+  }), [oldId, skipLinked]).catch(() => []);
   const seen = new Map();
   for (const x of list) {
     if (!x.src || x.other) continue;
