@@ -164,7 +164,9 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
     }
     // 確認の画面：チェックを入れて「出品する」（出品の画面のままなら、出てきた確認の窓の中のボタンだけ）
     for (const c of confirmChecks) if (await checkBoxByText(page, c)) await pause(400, 800);
-    const next = clicked < 2 ? await publishButton(page, confirmTexts, onForm ? '[role="dialog"] button, [role="alertdialog"] button, dialog button' : undefined) : null;
+    // 最初に「確認する」を押した時（ラクマなど）は、確認の画面の「出品する」を押してよい。最初が「出品する」なら、確認の窓の中だけ
+    const twoStep = /確認/.test(first.label);
+    const next = clicked < 2 ? await publishButton(page, confirmTexts, onForm && !twoStep ? '[role="dialog"] button, [role="alertdialog"] button, dialog button' : undefined) : null;
     if (next) {
       await next.b.scrollIntoViewIfNeeded().catch(() => {});
       await pause(600, 1200);
