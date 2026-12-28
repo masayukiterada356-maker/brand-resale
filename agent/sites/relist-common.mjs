@@ -157,7 +157,9 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
         .filter((e) => {
           if (e.children.length || !e.getClientRects().length) return false;
           const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(e).color) || [];
-          return +m[1] > 170 && +m[2] < 110 && +m[3] < 110 && /してください|できません|エラー|必須/.test(e.innerText || '');
+          const t = (e.innerText || '').trim();
+          // 「必須」だけの見出しの印は数えない
+          return +m[1] > 170 && +m[2] < 110 && +m[3] < 110 && t.length > 4 && /してください|できません|エラー/.test(t);
         })
         .map((e) => e.innerText.trim()).filter((t) => t.length < 60).slice(0, 3).join('／')).catch(() => '');
       if (err) throw new StepError('出品', `出品できませんでした（${err}）。新しい出品はできていません`);
