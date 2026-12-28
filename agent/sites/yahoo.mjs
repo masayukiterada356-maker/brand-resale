@@ -328,7 +328,14 @@ export async function createDraft(page, item, p, files, notes) {
       const toast = await evalTop(page, (onTop) => [...document.querySelectorAll('body *')]
         .filter((e) => e.children.length === 0 && onTop(e) && /エラー|できません|してください|失敗|確認/.test(e.innerText || ''))
         .map((e) => e.innerText.trim()).filter((t) => t.length < 100).slice(0, 4).join('／'), {}).catch(() => '');
+      // 入力のチェックに引っかかっている欄（画面に出ないことがある）
+      const invalid = await page.evaluate(() => [...document.querySelectorAll(':invalid, [aria-invalid="true"]')]
+        .filter((e) => !/^(FORM|FIELDSET)$/.test(e.tagName))
+        .map((e) => `${e.tagName}[${e.name || e.id || e.getAttribute('placeholder') || e.type}]=${String(e.value ?? '').slice(0, 20)} ${e.validationMessage || ''}`).slice(0, 10)).catch(() => []);
+      const btnInfo = await page.evaluate(() => [...document.querySelectorAll('button')].filter((b) => (b.innerText || '').trim() === '出品する')
+        .map((b) => `type=${b.type} disabled=${b.disabled} form=${!!b.form} ${b.getAttribute('aria-disabled') || ''}`)).catch(() => []);
       log(`  ヤフー：押した後の送信 ${sent.length}件 ${sent.join(' ｜ ') || '（何も送っていません）'}${toast ? '／画面：' + toast : ''}`);
+      log(`  ヤフー：引っかかっている欄 ${invalid.join(' ｜ ') || 'なし'}／出品するボタン ${btnInfo.join(' ｜ ')}`);
       throw e;
     } finally { page.off('response', onRes); }
   }
