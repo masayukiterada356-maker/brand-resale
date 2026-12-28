@@ -400,7 +400,8 @@ export async function readListing(page, old) {
   const lab = await readLabels(page);
   const images = await readImageUrls(page, {
     // ヤフーの写真：…/item/画像の名前.jpg?… の形（同じ写真の大きさ違いは名前が同じ）
-    pattern: /(?:yimg\.jp|yahoo\.co\.jp).*\/([^/?#]+\.(?:jpe?g|png|webp))/i,
+    //   出品者が入れた写真だけ（images.auctions.yahoo.co.jp/image/…）。ヤフーの宣伝の画像（/_next/static/…）は除く
+    pattern: /images\.auctions\.yahoo\.co\.jp\/image\/.*\/([^/?#]+\.(?:jpe?g|png|webp))/i,
     toFull: (m, src) => src,
     oldId: old.external_id,
   });

@@ -24,7 +24,10 @@ export async function readLabels(page) {
         // 見出しの次の兄弟、なければ親の文字から見出しを除いたもの
         let val = '';
         const sib = hit.nextElementSibling;
-        if (sib && (sib.innerText || '').trim()) val = sib.innerText.trim();
+        // カテゴリのようにリンクが並んでいる時は、区切りが見えないことがあるので「>」でつなぐ
+        const links = sib ? [...sib.querySelectorAll('a')].map((x) => (x.innerText || '').trim()).filter(Boolean) : [];
+        if (links.length >= 2) val = links.join(' > ');
+        else if (sib && (sib.innerText || '').trim()) val = sib.innerText.trim();
         else if (hit.parentElement) val = (hit.parentElement.innerText || '').trim().replace(lab, '').trim();
         if (val && val.length < 200) { out[lab] = val; break; }
       }
