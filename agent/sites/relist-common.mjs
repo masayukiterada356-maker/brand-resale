@@ -221,7 +221,8 @@ export async function deleteListing(page, { openEdit, itemUrl, deleteTexts = ['�
   await sleep(3000);
   // 確認（「削除する」「OK」「はい」）
   //   まず出てきた確認の窓の中だけを探す（画面にある別の「削除」ボタンを押さないため）
-  const inDialog = '[role="dialog"] button, [role="alertdialog"] button, dialog button, [aria-modal="true"] button';
+  //   ヤフーは窓の中の「OK」がリンク（a）の形
+  const inDialog = ['[role="dialog"]', '[role="alertdialog"]', 'dialog', '[aria-modal="true"]'].flatMap((d) => [`${d} button`, `${d} a`, `${d} [role="button"]`]).join(', ');
   let confirmed = '';
   for (const t of ['削除する', '商品を削除する', 'OK', 'はい', '削除']) {
     const ok = await byText(page, inDialog, t);
@@ -230,7 +231,7 @@ export async function deleteListing(page, { openEdit, itemUrl, deleteTexts = ['�
   if (!confirmed) {
     // 窓の印がない作りの時：あとから出てきたボタンのうち、最後のもの（ふつう窓は画面の最後に足される）
     for (const t of ['削除する', 'OK', 'はい']) {
-      const all = page.locator('button').filter({ hasText: new RegExp(`^\\s*${t}\\s*$`) });
+      const all = page.locator('button, a, [role="button"]').filter({ hasText: new RegExp(`^\\s*${t}\\s*$`) });
       const n = await all.count();
       for (let i = n - 1; i >= 0; i--) {
         const b = all.nth(i);
