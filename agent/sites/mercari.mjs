@@ -118,6 +118,35 @@ export async function createDraft(page, item, p, files, notes) {
   }
   await backToCreate(page);
 
+  // 写真：画面に見えない入れ口（data-testid="photo-upload"）へ直接入れる
+  {
+    const input = page.locator('input[type="file"][data-testid="photo-upload"], input[type="file"]').first();
+    await input.waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
+    if (!(await input.count())) throw new StepError('写真', '写真を入れる場所が見つかりません');
+    await input.setInputFiles(files.slice(0, p.max_photos));
+    await pause(4000 + Math.min(files.length, p.max_photos) * 1500, 6000 + Math.min(files.length, p.max_photos) * 1500);
+    const next = await byText(page, '[role="dialog"] button', '次へ');
+    if (next && await next.isEnabled().catch(() => false)) { await next.click().catch(() => {}); await pause(2000, 3000); }
+    await closePopups(page);
+  }
+
+  await fillField(page, '商品名', ['input[name="name"]', page.getByLabel('商品名', { exact: true })], item.title);
+  await fillField(page, '商品の説明', ['textarea[name="description"]', page.getByLabel('商品の説明')], item.description);
+
+  // 配送料の負担・発送までの日数・発送元の地域
+  //   配送料の負担を変えると、配送の方法が消えてしまうので、すでに「送料込み」なら触らない。配送の方法はこの後で選ぶ
+  try {
+    if ((await page.locator('select[name="shippingPayer"]').inputValue().catch(() => '')) !== '2') {
+      await chooseSelect(page, '配送料の負担', ['select[name="shippingPayer"]'], { value: 2 });
+    }
+  } catch (e) { notes.push(`要確認 ${e.message}`); }
+  try { await chooseSelect(page, '発送までの日数', ['select[name="shippingDuration"]'], { label: p.shipping.days }); } catch (e) { notes.push(`要確認 ${e.message}`); }
+  try { await chooseSelect(page, '発送元の地域', ['select[name="shippingFromArea"]'], { label: p.shipping.from }); } catch (e) { notes.push(`要確認 ${e.message}`); }
+
+  // 販売形式：「販売価格を決めて出品」（オークションではない）
+  const fixed = page.locator('input[name="listingType"][value="setPrice"]');
+  if (await fixed.count() && !(await fixed.isChecked().catch(() => true))) await fixed.check({ force: true }).catch(() => {});
+
   // 配送の方法：らくらくメルカリ便 →「更新する」。戻った後、選べたかを確かめる
   try {
     if (!(await openPicker(page, '配送の方法', '/sell/shipping_methods'))) throw new StepError('配送の方法', '選ぶ場所が見つかりません');
@@ -136,38 +165,15 @@ export async function createDraft(page, item, p, files, notes) {
       await pause(1800, 2800);
     }
     await backToCreate(page);
-    const shown = (await page.locator('a[href*="/sell/shipping_methods"]').first().innerText().catch(() => '')).trim();
-    if (!shown || /選択する/.test(shown)) throw new StepError('配送の方法', `選べていません（画面：${shown || 'なし'}）`);
-    notes.push(`配送：${shown.replace(/\s+/g, ' ').slice(0, 30)}`);
+    const err = await page.getByText('配送の方法を選択してください').first().isVisible().catch(() => false);
+    const box = (await page.locator('a[href*="/sell/shipping_methods"]').last().locator('xpath=..').innerText().catch(() => '')).trim().replace(/\s+/g, ' ');
+    if (err || /配送の方法を選択する/.test(box)) throw new StepError('配送の方法', `選べていません（画面：${box.slice(0, 40) || 'なし'}）`);
+    notes.push(`配送：${box.slice(0, 40)}`);
   } catch (e) {
     notes.push(`要確認 ${e.message}`);
   }
   await backToCreate(page);
   await closePopups(page);
-
-  // 写真：画面に見えない入れ口（data-testid="photo-upload"）へ直接入れる
-  {
-    const input = page.locator('input[type="file"][data-testid="photo-upload"], input[type="file"]').first();
-    await input.waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
-    if (!(await input.count())) throw new StepError('写真', '写真を入れる場所が見つかりません');
-    await input.setInputFiles(files.slice(0, p.max_photos));
-    await pause(4000 + Math.min(files.length, p.max_photos) * 1500, 6000 + Math.min(files.length, p.max_photos) * 1500);
-    const next = await byText(page, '[role="dialog"] button', '次へ');
-    if (next && await next.isEnabled().catch(() => false)) { await next.click().catch(() => {}); await pause(2000, 3000); }
-    await closePopups(page);
-  }
-
-  await fillField(page, '商品名', ['input[name="name"]', page.getByLabel('商品名', { exact: true })], item.title);
-  await fillField(page, '商品の説明', ['textarea[name="description"]', page.getByLabel('商品の説明')], item.description);
-
-  // 配送料の負担・発送までの日数・発送元の地域
-  try { await chooseSelect(page, '配送料の負担', ['select[name="shippingPayer"]'], { value: 2 }); } catch (e) { notes.push(`要確認 ${e.message}`); }
-  try { await chooseSelect(page, '発送までの日数', ['select[name="shippingDuration"]'], { label: p.shipping.days }); } catch (e) { notes.push(`要確認 ${e.message}`); }
-  try { await chooseSelect(page, '発送元の地域', ['select[name="shippingFromArea"]'], { label: p.shipping.from }); } catch (e) { notes.push(`要確認 ${e.message}`); }
-
-  // 販売形式：「販売価格を決めて出品」（オークションではない）
-  const fixed = page.locator('input[name="listingType"][value="setPrice"]');
-  if (await fixed.count() && !(await fixed.isChecked().catch(() => true))) await fixed.check({ force: true }).catch(() => {});
 
   await fillField(page, '販売価格', ['input[name="price"]', '[data-testid="price-text-input"]', page.getByLabel('販売価格')], p.price);
 

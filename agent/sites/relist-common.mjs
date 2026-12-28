@@ -93,9 +93,9 @@ async function errorTexts(page) {
 const DONE_TEXT = /出品(が|を)?完了|出品しました|出品されました/;
 const BAD_LABEL = /下書き|削除|停止|キャンセル|戻る/;
 
-async function publishButton(page, texts) {
+async function publishButton(page, texts, selector = 'button, input[type=submit], a') {
   for (const t of texts) {
-    const b = await byText(page, 'button, input[type=submit], a', t);
+    const b = await byText(page, selector, t);
     if (b && await b.isEnabled().catch(() => true)) {
       const label = ((await b.innerText().catch(() => '')) || (await b.getAttribute('value').catch(() => '')) || '').trim();
       if (!BAD_LABEL.test(label)) return { b, label };
@@ -131,7 +131,8 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
   await first.b.click({ timeout: 10000 }).catch(() => first.b.dispatchEvent('click'));
   log(`  「${first.label}」を押しました`);
 
-  const end = Date.now() + 90000;
+  const startAt = Date.now();
+  const end = startAt + 90000;
   let clicked = 0;
   while (Date.now() < end) {
     await sleep(2500);
@@ -148,9 +149,22 @@ export async function publishForm(page, notes, { formUrl, texts = ['出品する
       }
       return { id, url };
     }
-    // 確認の画面：チェックを入れて「出品する」
+    // まだ出品の画面のまま：入力のエラーが出ていれば、すぐやめる（同じ「出品する」を押し直さない）
+    const onForm = formUrl.test(url);
+    if (onForm && Date.now() - startAt > 6000) {
+      // 赤い文字のエラーだけ（「選択してください」と書いてあるだけの空欄は数えない）
+      const err = await page.evaluate(() => [...document.querySelectorAll('p, span, div')]
+        .filter((e) => {
+          if (e.children.length || !e.getClientRects().length) return false;
+          const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(e).color) || [];
+          return +m[1] > 170 && +m[2] < 110 && +m[3] < 110 && /してください|できません|エラー|必須/.test(e.innerText || '');
+        })
+        .map((e) => e.innerText.trim()).filter((t) => t.length < 60).slice(0, 3).join('／')).catch(() => '');
+      if (err) throw new StepError('出品', `出品できませんでした（${err}）。新しい出品はできていません`);
+    }
+    // 確認の画面：チェックを入れて「出品する」（出品の画面のままなら、出てきた確認の窓の中のボタンだけ）
     for (const c of confirmChecks) if (await checkBoxByText(page, c)) await pause(400, 800);
-    const next = clicked < 3 ? await publishButton(page, confirmTexts) : null;
+    const next = clicked < 2 ? await publishButton(page, confirmTexts, onForm ? '[role="dialog"] button, [role="alertdialog"] button, dialog button' : undefined) : null;
     if (next) {
       await next.b.scrollIntoViewIfNeeded().catch(() => {});
       await pause(600, 1200);
