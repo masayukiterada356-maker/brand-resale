@@ -317,6 +317,11 @@ export async function createDraft(page, item, p, files, notes) {
     try { body = (await res.text()).replace(/\s+/g, ' ').slice(0, 200); } catch { /* 読めない時は空 */ }
     sent.push(`${req.method()} ${new globalThis.URL(res.url()).pathname} → ${res.status()} ${body}`);
   };
+  // 再出品の時だけ「出品する」を押す（MASAさんの許可）
+  if (p.publish) {
+    return publishForm(page, notes, { formUrl: /\/item\/add|\/edit/, texts: ['出品する', '確認する'], confirmTexts: ['出品する', 'この内容で出品する'],
+      idPattern: /\/item\/(z\d{6,})/, oldId: p.old_id });
+  }
   page.on('response', onRes);
   await clickDraftButton(page, '下書き保存');
   await page.waitForURL((u) => !/\/item\/add/.test(String(u)), { timeout: 30000 }).catch(async () => {
@@ -375,4 +380,39 @@ export function stop(page, item) {
     },
     stopTexts: ['出品を停止する', '出品を停止', '公開を停止'],
   }, item);
+}
+
+/* ---------- 再出品 ---------- */
+import { readLabels, readImageUrls, readValue, publishForm, deleteListing } from './relist-common.mjs';
+const itemUrl = (id) => `https://paypayfleamarket.yahoo.co.jp/item/${id}`;
+async function openEditFromItem(p, o) {
+  await p.goto(itemUrl(o.external_id), { waitUntil: 'domcontentloaded' });
+  await pause(2000, 3000);
+  const edit = await byText(p, 'a, button', '編集する', { exact: false }) || await byText(p, 'a, button', '商品の編集', { exact: false });
+  if (!edit) throw new StepError('編集', '商品ページに「編集」が見つかりません');
+  await edit.click();
+}
+
+export async function readListing(page, old) {
+  await page.goto(itemUrl(old.external_id), { waitUntil: 'domcontentloaded' });
+  await pause(3500, 5000);
+  const lab = await readLabels(page);
+  const images = await readImageUrls(page, {
+    // ヤフーの写真：…/item/画像の名前.jpg?… の形（同じ写真の大きさ違いは名前が同じ）
+    pattern: /(?:yimg\.jp|yahoo\.co\.jp).*\/([^/?#]+\.(?:jpe?g|png|webp))/i,
+    toFull: (m, src) => src,
+    oldId: old.external_id,
+  });
+  await openEditFromItem(page, old);
+  await pause(3000, 4500);
+  await ensureLoggedIn(page, /login\.yahoo|\/login/, name);
+  await closeModals(page);
+  const title = await readValue(page, ['input[placeholder="商品名を入力してください（必須）"]', 'input[name="title"]']);
+  const description = await readValue(page, ['textarea[placeholder]', 'textarea']);
+  const price = Number((await readValue(page, ['input[type="tel"]'])).replace(/\D/g, '')) || null;
+  return { title, description, price, ...lab, images, referer: itemUrl(old.external_id) };
+}
+
+export function deleteOld(page, old) {
+  return deleteListing(page, { openEdit: openEditFromItem, itemUrl }, old);
 }

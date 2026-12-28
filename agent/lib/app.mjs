@@ -37,6 +37,20 @@ export class App {
     });
   }
 
+  /* ---------- 再出品 ---------- */
+  async relistQueue({ test = false, platform = '' } = {}) {
+    const q = new URLSearchParams();
+    if (test) q.set('test', '1');
+    if (platform) q.set('platform', platform);
+    return (await this.req(`/api/agent/relist-queue?${q}`)).json();
+  }
+
+  async relistResult(body) {
+    await this.req('/api/agent/relist-result', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+  }
+
   /* ---------- 値下げ ---------- */
   async sendListings(platform, listings, complete) {
     return (await this.req('/api/agent/listings', {

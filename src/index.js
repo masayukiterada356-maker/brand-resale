@@ -10,6 +10,7 @@ import { checkGmail } from './gmail.js';
 import { withConfig, handleConfig } from './config.js';
 import { handlePrices } from './prices.js';
 import { handleSheet, queueAndExport, exportToSheet } from './sheet.js';
+import { handleRelist } from './relist.js';
 import { handleStops } from './stops.js';
 import { handlePush } from './push.js';
 import { handleAuth, isLoggedIn } from './auth.js';
@@ -237,6 +238,7 @@ export default {
         if (ps) return ps;
         const st = await handleStops(req, env, url);
         if (st) return st;
+        if (pathname === '/api/relist') return await handleRelist(req, env, url);
         if (pathname === '/api/sheet') { const sh = await handleSheet(req, env, url); if (sh) return sh; }
         const pc = await handlePrices(req, env, url);
         if (pc) return pc;

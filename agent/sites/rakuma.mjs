@@ -121,6 +121,11 @@ export async function createDraft(page, item, p, files, notes) {
 
   await fillField(page, '販売価格', ['input[name="sellPrice"]'], p.price);
 
+  // 再出品の時だけ「出品する」を押す（MASAさんの許可）。ラクマは「確認する」→ 確認の画面で「出品する」のこともある
+  if (p.publish) {
+    return publishForm(page, notes, { formUrl: /\/item\/new/, texts: ['出品する', '確認する'], confirmTexts: ['出品する', 'この内容で出品する'],
+      confirmChecks: ['お届け前鑑定', '後から鑑定'], idPattern: /item\.fril\.jp\/([0-9a-f]{16,})/, oldId: p.old_id });
+  }
   await clickDraftButton(page, '下書き保存');
   await page.waitForURL((u) => !/\/item\/new/.test(String(u)), { timeout: 30000 }).catch(async () => {
     const err = await page.evaluate(() => [...document.querySelectorAll('[role="alert"], [class*="rror"]')]
@@ -159,4 +164,37 @@ export function dropPrice(page, item) {
 import { stopListing } from './price-common.mjs';
 export function stop(page, item) {
   return stopListing(page, { editUrl: `https://fril.jp/item/${item.external_id}/edit`, stopTexts: ['下書きに戻す'] }, item);
+}
+
+/* ---------- 再出品 ---------- */
+import { readLabels, readImageUrls, readValue, publishForm, deleteListing } from './relist-common.mjs';
+const itemUrl = (id) => `https://item.fril.jp/${id}`;
+const editUrl = (id) => `https://fril.jp/item/${id}/edit`;
+const STATUS_NAME = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [String(v), k]));
+
+export async function readListing(page, old) {
+  await page.goto(editUrl(old.external_id), { waitUntil: 'domcontentloaded' });
+  await pause(3000, 4500);
+  await ensureLoggedIn(page, /login|signin|sign_in/, name);
+  await page.locator('input[name="itemName"]').first().waitFor({ timeout: 20000 }).catch(() => {});
+  const title = await readValue(page, ['input[name="itemName"]']);
+  const description = await readValue(page, ['textarea[name="detail"]']);
+  const price = Number((await readValue(page, ['input[name="sellPrice"]'])).replace(/\D/g, '')) || null;
+  const condEdit = STATUS_NAME[await page.locator('select[name="status"]').inputValue().catch(() => '')] || '';
+  await page.goto(itemUrl(old.external_id), { waitUntil: 'domcontentloaded' });
+  await pause(3500, 5000);
+  const lab = await readLabels(page);
+  const images = await readImageUrls(page, {
+    pattern: /img\.fril\.jp\/img\/(\d+)\/[a-z]+\/([^?#]+)/,
+    toFull: (m) => `https://img.fril.jp/img/${m[1]}/l/${m[2]}`,
+    oldId: old.external_id,
+  });
+  return { title, description, price, ...lab, condition: condEdit || lab.condition, images, referer: itemUrl(old.external_id) };
+}
+
+export function deleteOld(page, old) {
+  return deleteListing(page, {
+    openEdit: (p, o) => p.goto(editUrl(o.external_id), { waitUntil: 'domcontentloaded' }),
+    itemUrl,
+  }, old);
 }

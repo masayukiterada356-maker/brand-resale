@@ -1292,6 +1292,19 @@ async function viewSettings() {
       <a class="btn" style="margin-top:8px;text-align:center;text-decoration:none" href="/api/google/connect" ${c.google_client_id && c.has_client_secret ? '' : 'hidden'}>${c.google_connected ? 'Googleとつなぎ直す' : 'Googleとつなぐ'}</a>
       ${c.google_connected ? '<button class="btn ghost" id="g-check" style="margin-top:8px">今すぐGmailとドライブを確認する</button>' : ''}
     </div>
+    <div class="card">
+      <div class="lhead"><h2>自動の再出品</h2><span class="chip" id="rl-chip">…</span></div>
+      <p class="note" style="margin-top:0">出品から決めた日数がたった出品を、同じ写真・商品名・説明文で、今の値段に足して出し直します（新しく出品してから古い出品を削除）。値下げは新しい出品で続きます。
+        フリマごとに、自宅PCで「npm run relist-test -- mercari」（rakuma / yahoo）で1回ためして、うまくいったら毎晩の自動に入ります。</p>
+      <div class="drow" style="grid-template-columns:1fr 1fr 1fr;gap:8px">
+        <label class="field"><span>出品から（日）</span><input type="number" id="rl-days" class="num" min="1"></label>
+        <label class="field"><span>足す金額（円）</span><input type="number" id="rl-inc" class="num" min="0" step="100"></label>
+        <label class="field"><span>1日に（件・フリマごと）</span><input type="number" id="rl-per" class="num" min="0"></label>
+      </div>
+      <button class="btn ghost" id="rl-save">保存</button>
+      <button class="btn ghost" id="rl-off" style="margin-top:8px"></button>
+      <div id="rl-out" class="note"></div>
+    </div>
     <div class="card" id="sheet-card">
       <div class="lhead"><h2>管理表への書き写し</h2><span class="chip" id="sh-chip">…</span></div>
       <p class="note" style="margin-top:0">仕入れを取り込むと「ブランドせどり管理表」の「在庫管理」シートのいちばん下の空いた行に、プラットフォーム（メルカリ）・仕入れ日・管理番号・商品名・ランク・仕入値を書きます。
@@ -1356,6 +1369,33 @@ async function viewSettings() {
     } catch (e) { toast(e.message); }
     ev.target.disabled = false; ev.target.textContent = 'Geminiを試す';
   });
+  // 自動の再出品
+  const loadRelist = async (body) => {
+    const r = await api('/api/relist', body ? { method: 'POST', body: JSON.stringify(body) } : {}).catch(() => null);
+    if (!r) return;
+    const st = r.settings;
+    document.getElementById('rl-days').value = st.days;
+    document.getElementById('rl-inc').value = st.increase;
+    document.getElementById('rl-per').value = st.per_day;
+    const okNames = [['mercari', 'メルカリ'], ['rakuma', 'ラクマ'], ['yahoo', 'ヤフーフリマ']];
+    const chip = document.getElementById('rl-chip');
+    chip.className = 'chip ' + (st.off ? 'conflict' : 'ok');
+    chip.textContent = st.off ? '止めています' : '動いています';
+    const label = { done: '済み', published: '出品済み・古いのは削除待ち', stopped: '古いのは一時停止', dup: '古い出品が残っています', error: '失敗（古い出品はそのまま）' };
+    document.getElementById('rl-out').innerHTML = [
+      okNames.map(([k, n]) => `${n}：${st.ok[k] ? '毎晩の自動に入っています' : 'まだ試していません'}（20日以上 ${r.waiting[n] || 0}件）`).join('<br>'),
+      ...r.recent.map((x) => `${esc((x.created_at || '').slice(5, 16))} ${esc(x.platform)} ${esc(x.mgmt_no || '')} ${x.old_price ? yen(x.old_price) + '→' + yen(x.new_price) : ''} <b>${esc(label[x.status] || x.status)}</b>${x.message ? '・' + esc(x.message) : ''}`),
+    ].join('<br>');
+    const off = document.getElementById('rl-off');
+    off.textContent = st.off ? '自動の再出品を再開する' : '自動の再出品を止める';
+    off.onclick = () => loadRelist({ off: !st.off });
+  };
+  document.getElementById('rl-save').addEventListener('click', async () => {
+    await loadRelist({ relist_days: document.getElementById('rl-days').value, relist_increase: document.getElementById('rl-inc').value, relist_per_day: document.getElementById('rl-per').value });
+    toast('保存しました');
+  });
+  loadRelist();
+
   // 管理表への書き写し
   const loadSheet = async () => {
     const r = await api('/api/sheet').catch(() => null);

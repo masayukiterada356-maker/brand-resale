@@ -6,6 +6,7 @@ import {
 } from './common.mjs';
 
 export const name = 'メルカリ';
+const ID = /\/item\/(m\d{6,})/;
 export const URL = 'https://jp.mercari.com/sell/create';
 
 const CONDITION_NO = {
@@ -163,6 +164,8 @@ export async function createDraft(page, item, p, files, notes) {
 
   await fillField(page, '販売価格', ['input[name="price"]', '[data-testid="price-text-input"]', page.getByLabel('販売価格')], p.price);
 
+  // 再出品の時だけ「出品する」を押す（MASAさんの許可）。それ以外は下書き保存だけ
+  if (p.publish) return publishForm(page, notes, { formUrl: /\/sell\/create/, texts: ['出品する'], idPattern: ID, oldId: p.old_id });
   await clickDraftButton(page, '下書き保存');
   await page.waitForURL((u) => !/\/sell\/create/.test(String(u)), { timeout: 30000 }).catch(async () => {
     const err = await errorTexts(page);
@@ -227,4 +230,36 @@ export function dropPrice(page, item) {
 import { stopListing } from './price-common.mjs';
 export function stop(page, item) {
   return stopListing(page, { editUrl: `https://jp.mercari.com/sell/edit/${item.external_id}`, stopTexts: ['出品を一時停止する', '出品を一時停止'] }, item);
+}
+
+/* ---------- 再出品 ---------- */
+import { readLabels, readImageUrls, readValue, publishForm, deleteListing } from './relist-common.mjs';
+const itemUrl = (id) => `https://jp.mercari.com/item/${id}`;
+const editUrl = (id) => `https://jp.mercari.com/sell/edit/${id}`;
+
+// 古い出品の中身を読む（編集画面：商品名・説明文・価格／商品ページ：カテゴリ・ブランド・状態・写真）
+export async function readListing(page, old) {
+  await page.goto(editUrl(old.external_id), { waitUntil: 'domcontentloaded' });
+  await pause(3000, 4500);
+  await ensureLoggedIn(page, /login|signin/, name);
+  await page.locator('input[name="name"]').first().waitFor({ timeout: 20000 }).catch(() => {});
+  const title = await readValue(page, ['input[name="name"]']);
+  const description = await readValue(page, ['textarea[name="description"]']);
+  const price = Number((await readValue(page, ['input[name="price"]', '[data-testid="price-text-input"]'])).replace(/\D/g, '')) || null;
+  await page.goto(itemUrl(old.external_id), { waitUntil: 'domcontentloaded' });
+  await pause(3500, 5000);
+  const lab = await readLabels(page);
+  const images = await readImageUrls(page, {
+    pattern: new RegExp(`photos/(${old.external_id})_(\\d+)`),
+    toFull: (m) => `https://static.mercdn.net/item/detail/orig/photos/${m[1]}_${m[2]}.jpg`,
+    oldId: old.external_id,
+  });
+  return { title, description, price, ...lab, images, referer: itemUrl(old.external_id) };
+}
+
+export function deleteOld(page, old) {
+  return deleteListing(page, {
+    openEdit: (p, o) => p.goto(editUrl(o.external_id), { waitUntil: 'domcontentloaded' }),
+    itemUrl,
+  }, old);
 }

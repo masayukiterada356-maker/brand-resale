@@ -6,6 +6,7 @@
 import { breakEven } from './sales.js';
 import { score } from './match.js';
 import { staleListings } from './stops.js';
+import { relistedItemFor } from './relist.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -101,7 +102,7 @@ async function receiveListings(req, env) {
     }
     const rejected = itemId ? new Set() : await rejectedFor(env, platform, id);
     if (!itemId) {
-      const other = await itemFromOtherPlatforms(env, platform, l.title);
+      const other = await itemFromOtherPlatforms(env, platform, l.title) || await relistedItemFor(env, platform, l.title);
       if (other && !rejected.has(other)) itemId = other;
     }
     if (!itemId) {
@@ -132,6 +133,9 @@ async function receiveListings(req, env) {
     const ids = [...seen];
     await env.DB.prepare(`UPDATE platform_listings SET status = 'gone' WHERE platform = ? AND status IN ('active', 'paused')
         AND external_id NOT IN (SELECT value FROM json_each(?))`).bind(platform, JSON.stringify(ids)).run();
+    // 再出品で「古い出品が残っている」としたものが一覧になければ、消えている
+    await env.DB.prepare(`UPDATE relists SET status = 'done', updated_at = datetime('now') WHERE platform = ? AND status IN ('dup', 'stopped')
+        AND old_external_id NOT IN (SELECT value FROM json_each(?))`).bind(platform, JSON.stringify(ids)).run().catch(() => {});
   }
   // 売れた商品がまだ出品中なら、止める作業にして返す（PCの止め忘れチェック）
   // 止め忘れ：公開中のものだけ（公開停止中はもう止まっている）

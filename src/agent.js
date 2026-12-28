@@ -4,6 +4,7 @@
 import { PRICE_OFFSET, SHIPPING } from './listing-config.js';
 import { handlePriceAgent } from './prices.js';
 import { handleStopAgent } from './stops.js';
+import { handleRelistAgent } from './relist.js';
 import STATIC from './static-files.js';
 
 const PLATFORMS = ['mercari', 'rakuma', 'yahoo'];
@@ -118,5 +119,7 @@ export async function handleAgent(req, env, url) {
   if (pr) return pr;
   const sp = await handleStopAgent(req, env, url);
   if (sp) return sp;
+  const rl = await handleRelistAgent(req, env, url);
+  if (rl) return rl;
   return fail('見つかりません', 404);
 }
