@@ -365,6 +365,16 @@ async function waitForNetwork(app, until) {
 }
 
 async function cmdPrice(cfg) {
+  // 日付が変わった後（0時〜値下げの時間の1時間前）に起動した時は、何もしないで終わる
+  //   （20分ごとの起動し直しが0時すぎに動くと、19時まで「使用中」のまま待ち続けて、再出品などが動けなくなるため）
+  if (!process.argv.some((a) => a.startsWith('--now'))) {
+    const r0 = { ...DEFAULT_RULES, ...(cfg.priceRules || {}) };
+    const first = Math.min(...cfg.platforms.filter((k) => r0[k]).map((k) => at(r0[k].start)));
+    if (Number.isFinite(first) && Date.now() < first - 60 * 60e3) {
+      log(`値下げの時間（${new Date(first).toTimeString().slice(0, 5)}〜）の前なので、今は何もしません`);
+      return;
+    }
+  }
   const release = await takeLock();
   if (!release) { log('値下げはもう動いています（2つ目は止めます）'); return; }
   const app = new App(cfg);
