@@ -9,7 +9,8 @@ export const KEY = { 'メルカリ': 'mercari', 'ラクマ': 'rakuma', 'ヤフ�
 const NAME = Object.fromEntries(Object.entries(KEY).map(([n, k]) => [k, n]));
 const DEFAULTS = { relist_days: 20, relist_increase: 2000, relist_per_day: 3 };
 // フリマごとの再出品の時刻（日本時間・この時刻を過ぎたらPCが動かす）
-const DEFAULT_TIME = { mercari: '10:00', rakuma: '10:30', yahoo: '11:00' };
+const DEFAULT_TIME = { mercari: '10:00', rakuma: '11:00', yahoo: '12:00' };
+const DEFAULT_END = { mercari: '11:00', rakuma: '12:00', yahoo: '13:00' };
 const okTime = (t) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(t || ''));
 const pad = (t) => String(t).padStart(5, '0');
 const nowJstHHMM = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);
@@ -25,6 +26,7 @@ export async function relistSettings(env) {
     off: s.relist_off === '1',
     ok: Object.fromEntries(Object.keys(NAME).map((k) => [k, s[`relist_ok_${k}`] === '1'])),
     time: Object.fromEntries(Object.keys(NAME).map((k) => [k, okTime(s[`relist_time_${k}`]) ? pad(s[`relist_time_${k}`]) : DEFAULT_TIME[k]])),
+    end: Object.fromEntries(Object.keys(NAME).map((k) => [k, okTime(s[`relist_end_${k}`]) ? pad(s[`relist_end_${k}`]) : DEFAULT_END[k]])),
     per: Object.fromEntries(Object.keys(NAME).map((k) => {
       const v = s[`relist_per_day_${k}`];
       return [k, v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : num('relist_per_day')];
@@ -49,7 +51,8 @@ async function queue(env, url) {
   const skipped = {};
   for (const k of keys) {
     if (!test && (s.off || !s.ok[k])) { skipped[k] = s.off ? '止めています' : 'まだ試していません（relist-test）'; continue; }
-    if (!test && nowJstHHMM() < s.time[k]) { skipped[k] = `${s.time[k]}からです`; continue; }
+    if (!test && nowJstHHMM() < s.time[k]) { skipped[k] = `${s.time[k]}〜${s.end[k]}です`; continue; }
+    if (!test && nowJstHHMM() >= s.end[k]) { skipped[k] = `今日の時間（${s.time[k]}〜${s.end[k]}）は終わりました`; continue; }
     const platform = NAME[k];
     let room = 1;
     if (!test) {
@@ -71,7 +74,7 @@ async function queue(env, url) {
       out.push({
         key: k, platform, external_id: r.external_id, url: r.url, price: r.price, title: r.title,
         item_id: r.item_id, mgmt_no: r.mgmt_no, brand: r.brand, increase: s.increase,
-        shipping: SHIPPING[k], max_photos: 20,
+        shipping: SHIPPING[k], max_photos: 20, until: test ? null : s.end[k],
       });
     }
   }
@@ -143,10 +146,15 @@ export async function handleRelist(req, env, url) {
       if (b[k] !== undefined && b[k] !== '' && Number.isFinite(Number(b[k])) && Number(b[k]) >= 0) await put(k, Math.round(Number(b[k])));
     }
     for (const x of Object.keys(NAME)) {
-      const t = b[`relist_time_${x}`];
-      if (t === undefined) continue;
-      if (!okTime(t)) return fail('時刻は 10:00 のように入れてください');
-      await put(`relist_time_${x}`, pad(t));
+      for (const f of ['time', 'end']) {
+        const t = b[`relist_${f}_${x}`];
+        if (t === undefined) continue;
+        if (!okTime(t)) return fail('時刻は 10:00 のように入れてください');
+      }
+      const st = b[`relist_time_${x}`], en = b[`relist_end_${x}`];
+      if (st !== undefined && en !== undefined && pad(st) >= pad(en)) return fail(`${NAME[x]}の終わりの時刻は、始まりより後にしてください`);
+      if (st !== undefined) await put(`relist_time_${x}`, pad(st));
+      if (en !== undefined) await put(`relist_end_${x}`, pad(en));
     }
   }
   const s = await relistSettings(env);

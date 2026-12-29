@@ -241,6 +241,9 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false }
     const page = ctx.pages()[0] || await ctx.newPage();
     for (const [n, it] of q.items.entries()) {
       const site = SITES[it.key];
+      // 決めた時間（〜まで）を過ぎたら、そのフリマの残りは次の日に回す
+      const nowJst = new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);
+      if (it.until && nowJst >= it.until) { log(`再出品：${site.name}は${it.until}を過ぎたので、残りは明日にします`); continue; }
       const notes = [];
       const base = { key: it.key, item_id: it.item_id, old_external_id: it.external_id, test };
       let stage = '古い出品を読む';
