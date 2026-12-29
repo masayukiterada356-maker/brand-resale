@@ -227,13 +227,13 @@ async function cmdRun(cfg, { test = false, platform = '' } = {}) {
 // 再出品：出品から20日たった出品を、同じ写真・商品名・説明文で、今の値段＋2,000円で出し直す
 //   ① 古い出品を読む → ② 新しく出品する →（できたら）③ 古い出品を削除する
 //   ③ ができなかった時は古い出品を一時停止にする。それもできなければアプリに「二重に出ています」と知らせる
-async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false } = {}) {
+async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false, mgmt = '' } = {}) {
   const release = await takeLock();
   if (!release) { log('再出品：値下げなどが動いているので、今回はしません'); return; }
   const app = new App(cfg);
   let ctx = null;
   try {
-    const q = await app.relistQueue({ test, platform });
+    const q = await app.relistQueue({ test, platform, mgmt });
     for (const [k, why] of Object.entries(q.skipped || {})) log(`再出品：${SITES[k]?.name || k}は${why}`);
     if (!q.items.length) { log(test ? '再出品：試せる出品がありません（出品から20日たった出品がない、またはアプリで結び付いていない）' : '再出品する出品はありません'); return; }
     log(`再出品：${q.items.length}件（出品から${q.settings.days}日・今の値段＋${q.settings.increase}円）`);
@@ -827,7 +827,11 @@ try {
   else if (cmd === 'relist-test') {
     const platform = process.argv[3];
     if (!SITES[platform]) log('フリマの名前を付けてください：mercari / rakuma / yahoo（例：npm run relist-test -- mercari）');
-    else await cmdRelist(cfg, { test: true, platform, draftOnly: process.argv.includes('--draft') });
+    else {
+      // --mgmt=管理番号 で、その商品を今すぐ再出品する
+      const mgmt = (process.argv.find((x) => x.startsWith('--mgmt=')) || '').slice(7);
+      await cmdRelist(cfg, { test: true, platform, draftOnly: process.argv.includes('--draft'), mgmt });
+    }
   }
   else if (cmd === 'relist') await cmdRelist(cfg);
   else if (cmd === 'relist-read') {

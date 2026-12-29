@@ -44,6 +44,8 @@ const todayStartUtc = () => {
 async function queue(env, url) {
   const key = url.searchParams.get('platform');
   const test = url.searchParams.get('test') === '1';
+  // 試しの時だけ：管理番号を指定できる（例：今すぐこの商品を再出品）
+  const mgmt = test ? (url.searchParams.get('mgmt') || '').trim() : '';
   const s = await relistSettings(env);
   const keys = key ? [key] : Object.keys(NAME);
   if (keys.some((k) => !NAME[k])) return fail('フリマの名前が正しくありません');
@@ -56,7 +58,7 @@ async function queue(env, url) {
         WHERE r.status = 'published' AND r.updated_at < datetime('now', '-15 minutes') ORDER BY r.id LIMIT 5`).all();
     for (const r of results) {
       const k = KEY[r.platform];
-      if (!k || !keys.includes(k)) continue;
+      if (!k || !keys.includes(k) || mgmt) continue;
       out.push({ key: k, platform: r.platform, external_id: r.old_external_id, new_external_id: r.new_external_id, title: r.title,
         price: r.new_price, item_id: r.item_id, mgmt_no: r.mgmt_no || '', finish: true, until: null });
     }
@@ -77,11 +79,11 @@ async function queue(env, url) {
           i.id AS item_id, i.mgmt_no, i.brand
         FROM platform_listings pl JOIN items i ON i.id = pl.item_id
         WHERE pl.platform = ? AND pl.status = 'active' AND i.status != 'sold' AND pl.price IS NOT NULL AND pl.price > 0
-          AND julianday('now') - julianday(pl.first_seen_at) >= ?
+          AND (? != '' OR julianday('now') - julianday(pl.first_seen_at) >= ?) AND (? = '' OR i.mgmt_no = ?)
           AND NOT EXISTS (SELECT 1 FROM stop_tasks st WHERE st.item_id = i.id AND st.status = 'pending')
           AND NOT EXISTS (SELECT 1 FROM relists r WHERE r.platform = pl.platform AND r.old_external_id = pl.external_id
             AND (r.status IN ('published', 'dup', 'done', 'stopped') OR (r.status = 'error' AND r.created_at > datetime('now', '-3 days'))))
-        ORDER BY pl.first_seen_at LIMIT ?`).bind(platform, s.days, Math.min(room, 5)).all();
+        ORDER BY pl.first_seen_at LIMIT ?`).bind(platform, mgmt, s.days, mgmt, mgmt, Math.min(room, 5)).all();
     for (const r of results) {
       out.push({
         key: k, platform, external_id: r.external_id, url: r.url, price: r.price, title: r.title,

@@ -38,8 +38,9 @@ export class App {
   }
 
   /* ---------- 再出品 ---------- */
-  async relistQueue({ test = false, platform = '' } = {}) {
+  async relistQueue({ test = false, platform = '', mgmt = '' } = {}) {
     const q = new URLSearchParams();
+    if (mgmt) q.set('mgmt', mgmt);
     if (test) q.set('test', '1');
     if (platform) q.set('platform', platform);
     return (await this.req(`/api/agent/relist-queue?${q}`)).json();
