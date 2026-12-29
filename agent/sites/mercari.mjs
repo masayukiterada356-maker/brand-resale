@@ -178,6 +178,17 @@ export async function createDraft(page, item, p, files, notes) {
   await fillField(page, '販売価格', ['input[name="price"]', '[data-testid="price-text-input"]', page.getByLabel('販売価格')], p.price);
 
   // 再出品の時だけ「出品する」を押す（MASAさんの許可）。それ以外は下書き保存だけ
+  // ブランドによって出る「画像は自分で撮影・作成しました」のチェック（MASAさんが撮った写真なので入れる）
+  try {
+    const consent = page.locator('input[data-testid="listing-alert-consent"]');
+    if (await consent.count() && !(await consent.first().isChecked().catch(() => false))) {
+      await consent.first().scrollIntoViewIfNeeded().catch(() => {});
+      await consent.first().check({ force: true });
+      await pause(400, 800);
+      if (!(await consent.first().isChecked().catch(() => false))) throw new StepError('画像の確認', 'チェックが入りませんでした');
+      notes.push('「画像は自分で撮影・作成しました」にチェック');
+    }
+  } catch (e) { notes.push(`要確認 ${e.message}`); }
   if (p.publish) return publishForm(page, notes, { formUrl: /\/sell\/create/, texts: ['出品する'], idPattern: ID, oldId: p.old_id });
   await clickDraftButton(page, '下書き保存');
   await page.waitForURL((u) => !/\/sell\/create/.test(String(u)), { timeout: 30000 }).catch(async () => {

@@ -127,7 +127,7 @@ async function checkBoxByText(page, text) {
 //   texts：最初に押すボタン（ラクマは「確認する」→ 確認の画面で「出品する」）
 export async function publishForm(page, notes, { formUrl, texts = ['出品する'], confirmTexts = ['出品する', 'この内容で出品する'], confirmChecks = [], idPattern, oldId }) {
   // カテゴリや状態が選べていない時は、出品しない（間違った内容で公開しないため）
-  const bad = notes.filter((n) => /要確認.*(カテゴリ|商品の状態|配送|ブランド)/.test(n));
+  const bad = notes.filter((n) => /要確認.*(カテゴリ|商品の状態|配送|ブランド|画像の確認)/.test(n));
   if (bad.length) throw new StepError('出品前の確認', `選べていない所があるので出品しません：${bad.join(' / ')}`);
   const first = await publishButton(page, texts);
   if (!first) throw new StepError('出品', `「${texts.join('」「')}」のボタンが見つかりません`);
