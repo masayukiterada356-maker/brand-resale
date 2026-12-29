@@ -49,6 +49,18 @@ async function queue(env, url) {
   if (keys.some((k) => !NAME[k])) return fail('フリマの名前が正しくありません');
   const out = [];
   const skipped = {};
+  // 前の回の続き：新しく出品したのに、古い出品の削除まで行かなかったもの（PCが止まった時など）。時間に関係なく先にする
+  {
+    const { results } = await env.DB.prepare(`SELECT r.platform, r.old_external_id, r.new_external_id, r.title, r.new_price, r.item_id, i.mgmt_no
+        FROM relists r LEFT JOIN items i ON i.id = r.item_id
+        WHERE r.status = 'published' AND r.updated_at < datetime('now', '-15 minutes') ORDER BY r.id LIMIT 5`).all();
+    for (const r of results) {
+      const k = KEY[r.platform];
+      if (!k || !keys.includes(k)) continue;
+      out.push({ key: k, platform: r.platform, external_id: r.old_external_id, new_external_id: r.new_external_id, title: r.title,
+        price: r.new_price, item_id: r.item_id, mgmt_no: r.mgmt_no || '', finish: true, until: null });
+    }
+  }
   for (const k of keys) {
     if (!test && (s.off || !s.ok[k])) { skipped[k] = s.off ? '止めています' : 'まだ試していません（relist-test）'; continue; }
     if (!test && nowJstHHMM() < s.time[k]) { skipped[k] = `${s.time[k]}〜${s.end[k]}です`; continue; }

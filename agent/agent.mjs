@@ -248,6 +248,41 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false }
       const base = { key: it.key, item_id: it.item_id, old_external_id: it.external_id, test };
       let stage = '古い出品を読む';
       let published = null;
+      // 古い出品を削除する（できなければ一時停止、それもできなければ「二重」と知らせる）
+      const removeOld = async (published) => {
+        try {
+            const d = await site.deleteOld(page, it);
+            if (!d.verified) throw new Error('削除を押しましたが、消えたか確かめられませんでした');
+            log('  古い出品を削除しました');
+            await app.relistResult({ ...base, stage: 'deleted', new_external_id: published.id || null, new_url: published.url || null });
+          } catch (e) {
+            log(`  古い出品を削除できませんでした：${e.message}。一時停止にします`);
+            await screenshot(page, `relist_delete_${it.mgmt_no}_${it.key}`);
+            try {
+              await site.stop(page, it);
+              await app.relistResult({ ...base, stage: 'stopped', new_external_id: published.id || null, message: `削除できず一時停止にしました：${e.message}` });
+            } catch (e2) {
+              log(`  一時停止もできませんでした：${e2.message}。同じ商品が2つ出ています。手で古い出品を消してください`);
+              await app.relistResult({ ...base, stage: 'dup', new_external_id: published.id || null, message: `古い出品が残っています（削除：${e.message}／停止：${e2.message}）` });
+            }
+          }
+      };
+      // 前の回の続き：新しい出品はできたのに、PCが止まるなどして古い出品が残っている
+      if (it.finish) {
+        log(`■ 続き：${it.mgmt_no} ${site.name} 新しい出品はできています。古い出品を削除します`);
+        try {
+          if (!ctx) ctx = await openBrowser(cfg);
+          if (it.new_external_id && site.readListing) {
+            const nw = await site.readListing(page, { ...it, external_id: it.new_external_id, url: '' });
+            if (!nw.title || nw.title !== it.title) throw new Error(`新しい出品が見つからないか、商品名が違います（${nw.title || 'なし'}）。古い出品は消しません`);
+          }
+          await removeOld({ id: it.new_external_id });
+        } catch (e) {
+          log(`  続きができませんでした：${e.message}`);
+          await app.relistResult({ ...base, stage: 'dup', message: `続きができませんでした：${e.message}` }).catch(() => {});
+        }
+        continue;
+      }
       log(`■ 再出品 ${it.mgmt_no} ${site.name} ${it.title}`);
       const dir = join(HERE, 'work', `relist_${it.external_id}`);
       try {
@@ -283,22 +318,7 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false }
         await app.relistResult({ ...base, stage: 'published', new_external_id: published.id || null, title: old.title, old_price: now, new_price: price, message: notes.join(' / ') });
 
         stage = '古い出品を削除する';
-        try {
-          const d = await site.deleteOld(page, it);
-          if (!d.verified) throw new Error('削除を押しましたが、消えたか確かめられませんでした');
-          log('  古い出品を削除しました');
-          await app.relistResult({ ...base, stage: 'deleted', new_external_id: published.id || null, new_url: published.url || null });
-        } catch (e) {
-          log(`  古い出品を削除できませんでした：${e.message}。一時停止にします`);
-          await screenshot(page, `relist_delete_${it.mgmt_no}_${it.key}`);
-          try {
-            await site.stop(page, it);
-            await app.relistResult({ ...base, stage: 'stopped', new_external_id: published.id || null, message: `削除できず一時停止にしました：${e.message}` });
-          } catch (e2) {
-            log(`  一時停止もできませんでした：${e2.message}。同じ商品が2つ出ています。手で古い出品を消してください`);
-            await app.relistResult({ ...base, stage: 'dup', new_external_id: published.id || null, message: `古い出品が残っています（削除：${e.message}／停止：${e2.message}）` });
-          }
-        }
+        await removeOld(published);
       } catch (e) {
         const shot = await screenshot(page, `relist_${it.mgmt_no}_${it.key}`);
         await writeFile(shot.replace(/\.png$/, '.html'), await page.content().catch(() => '')).catch(() => {});
