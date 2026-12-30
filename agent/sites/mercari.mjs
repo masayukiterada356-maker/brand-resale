@@ -277,6 +277,7 @@ export async function readListing(page, old) {
     pattern: new RegExp(`photos/(${old.external_id})_(\\d+)`),
     toFull: (m) => `https://static.mercdn.net/item/detail/orig/photos/${m[1]}_${m[2]}.jpg`,
     oldId: old.external_id,
+    order: (m) => Number(m[2]), // 写真の番号（_1, _2, …）の順に並べる
   });
   return { title, description, price, ...lab, images, referer: itemUrl(old.external_id) };
 }

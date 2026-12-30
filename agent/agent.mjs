@@ -290,6 +290,8 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false, 
         log(`  古い出品：${old.price ?? '?'}円・写真${old.images.length}枚・カテゴリ「${old.category.join(' > ')}」・ブランド「${old.brand}」・状態「${old.condition}」`);
         if (!old.title || !old.description) throw new Error('古い出品の商品名か説明文が読めませんでした');
         if (!old.images.length) throw new Error('古い出品の写真が見つかりませんでした');
+        // 写真は最大20枚。多すぎる時は、ほかの商品の写真が混ざっているので出品しない
+        if (old.images.length > it.max_photos) throw new Error(`古い出品の写真が${old.images.length}枚読めました（最大${it.max_photos}枚）。ほかの商品の写真が混ざっているかもしれないので出品しません`);
         // 値段は必ず古い出品の画面から読む（アプリの記録は古いことがある）。読めない・安すぎる時は出品しない
         if (!old.price || old.price < 1000) throw new Error(`古い出品の値段が読めませんでした（${old.price ?? 'なし'}）。出品しません`);
         if (it.price > 0 && (old.price > it.price * 3 || old.price < it.price / 3)) throw new Error(`画面の値段（${old.price}円）がアプリの記録（${it.price}円）と大きく違うので、念のため出品しません`);

@@ -426,7 +426,7 @@ export function stop(page, item) {
 }
 
 /* ---------- 再出品 ---------- */
-import { readLabels, readImageUrls, readValue, publishForm, deleteListing } from './relist-common.mjs';
+import { readLabels, readImageUrls, readPhotoCount, readValue, publishForm, deleteListing } from './relist-common.mjs';
 const itemUrl = (id) => `https://paypayfleamarket.yahoo.co.jp/item/${id}`;
 async function openEditFromItem(p, o) {
   await p.goto(itemUrl(o.external_id), { waitUntil: 'domcontentloaded' });
@@ -448,6 +448,8 @@ export async function readListing(page, old) {
     oldId: old.external_id,
     skipLinked: true,
   });
+  const shown = await readPhotoCount(page);
+  if (shown && images.length !== shown) throw new StepError('写真', `写真の枚数が合いません（読めた写真 ${images.length}枚・商品ページの表示 ${shown}枚）。出品しません`);
   await openEditFromItem(page, old);
   await pause(3000, 4500);
   await ensureLoggedIn(page, /login\.yahoo|\/login/, name);

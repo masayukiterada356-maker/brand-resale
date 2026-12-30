@@ -168,7 +168,7 @@ export function stop(page, item) {
 }
 
 /* ---------- 再出品 ---------- */
-import { readLabels, readImageUrls, readValue, publishForm, deleteListing } from './relist-common.mjs';
+import { readLabels, readImageUrls, readPhotoCount, readValue, publishForm, deleteListing } from './relist-common.mjs';
 const itemUrl = (id) => `https://item.fril.jp/${id}`;
 const editUrl = (id) => `https://fril.jp/item/${id}/edit`;
 const STATUS_NAME = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [String(v), k]));
@@ -182,14 +182,22 @@ export async function readListing(page, old) {
   const description = await readValue(page, ['textarea[name="detail"]']);
   const price = Number((await readValue(page, ['input[name="sellPrice"]'])).replace(/\D/g, '')) || null;
   const condEdit = STATUS_NAME[await page.locator('select[name="status"]').inputValue().catch(() => '')] || '';
+  // 写真は編集画面から読む（出品した時の順番で、その商品の写真だけが並ぶ）
+  //   商品ページは写真がめくる形で順番がずれ、下に「おすすめ」のほかの商品の写真も出るので使わない
+  const photoOpts = {
+    pattern: /img\.fril\.jp\/img\/(\d+)\/[a-z]+\/([^?#]+)/,
+    toFull: (m) => `https://img.fril.jp/img/${m[1]}/l/${m[2]}`,
+    oldId: old.external_id, skipLinked: true, sameGroup: (m) => m[1],
+  };
+  const editImages = await readImageUrls(page, photoOpts);
   await page.goto(itemUrl(old.external_id), { waitUntil: 'domcontentloaded' });
   await pause(3500, 5000);
   const lab = await readLabels(page);
-  const images = await readImageUrls(page, {
-    pattern: /img\.fril\.jp\/img\/(\d+)\/[a-z]+\/([^?#]+)/,
-    toFull: (m) => `https://img.fril.jp/img/${m[1]}/l/${m[2]}`,
-    oldId: old.external_id,
-  });
+  const shown = await readPhotoCount(page);
+  if (!editImages.length) throw new StepError('写真', '編集画面で写真が見つかりませんでした。順番がずれるので、商品ページの写真は使わず出品しません');
+  const images = editImages;
+  // 商品ページの「1 / 14」の枚数と合わなければ、ほかの写真が混ざっているかもしれないので出品しない
+  if (shown && images.length !== shown) throw new StepError('写真', `写真の枚数が合いません（読めた写真 ${images.length}枚・商品ページの表示 ${shown}枚）。出品しません`);
   return { title, description, price, ...lab, condition: condEdit || lab.condition, images, referer: itemUrl(old.external_id) };
 }
 

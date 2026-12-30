@@ -43,7 +43,8 @@ export async function readLabels(page) {
 }
 
 // 商品ページの写真のURL（大きい写真だけ・同じ写真は1回・ほかの商品へのリンクの中の写真は除く）
-export async function readImageUrls(page, { pattern, toFull, oldId, skipLinked = false }) {
+//   order：写真の番号（あれば番号の順に並べる）／sameGroup：同じ商品の写真の印（一番多い印だけ残す）
+export async function readImageUrls(page, { pattern, toFull, oldId, skipLinked = false, order = null, sameGroup = null }) {
   // 写真の一覧（サムネイルの列）を全部読み込ませるため、少し下まで見る
   await page.mouse.wheel(0, 600).catch(() => {});
   await sleep(1500);
@@ -60,9 +61,29 @@ export async function readImageUrls(page, { pattern, toFull, oldId, skipLinked =
     const m = pattern.exec(x.src);
     if (!m) continue;
     const key = m.slice(1).join('/');
-    if (!seen.has(key)) seen.set(key, toFull(m, x.src));
+    if (!seen.has(key)) seen.set(key, { url: toFull(m, x.src), m, i: seen.size });
   }
-  return [...seen.values()];
+  let got = [...seen.values()];
+  if (sameGroup) {
+    const count = new Map();
+    for (const g of got) count.set(sameGroup(g.m), (count.get(sameGroup(g.m)) || 0) + 1);
+    const top = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    got = got.filter((g) => sameGroup(g.m) === top);
+  }
+  if (order) got.sort((a, b) => order(a.m) - order(b.m) || a.i - b.i);
+  return got.map((g) => g.url);
+}
+
+// 商品ページの写真の枚数の表示（「1 / 14」など）。読めない時は null
+export async function readPhotoCount(page) {
+  return page.evaluate(() => {
+    for (const e of document.querySelectorAll('span, div, p')) {
+      if (e.children.length || !e.getClientRects().length) continue;
+      const m = /^\s*\d+\s*\/\s*(\d+)\s*$/.exec(e.innerText || '');
+      if (m) return Number(m[1]);
+    }
+    return null;
+  }).catch(() => null);
 }
 
 export async function downloadImages(page, urls, dir, referer) {
