@@ -845,7 +845,7 @@ try {
       try {
         const page = ctx.pages()[0] || await ctx.newPage();
         const r = await SITES[platform].readListing(page, q.items[0]);
-        log(JSON.stringify({ mgmt_no: q.items[0].mgmt_no, ...r, description: (r.description || '').slice(0, 80), images: r.images.length, firstImages: r.images.slice(0, 3) }, null, 1));
+        log(JSON.stringify({ mgmt_no: q.items[0].mgmt_no, ...r, description: (r.description || '').slice(0, 80), images: r.images.length, allImages: r.images }, null, 1));
         const raw = await page.evaluate(() => [...document.querySelectorAll('[data-testid]')].map((e) => e.getAttribute('data-testid') + '=' + (e.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 80)).filter((x) => /カテゴリ|ブランド|状態|category|brand|condition/i.test(x)).slice(0, 15)).catch(() => []);
         log('画面の目印：\n' + raw.join('\n'));
       } finally { await ctx.close(); }
