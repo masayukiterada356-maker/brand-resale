@@ -46,6 +46,10 @@ export class App {
     return (await this.req(`/api/agent/relist-queue?${q}`)).json();
   }
 
+  async relistFix({ platform, mgmt }) {
+    return (await this.req(`/api/agent/relist-fix?${new URLSearchParams({ platform, mgmt })}`)).json();
+  }
+
   async relistResult(body) {
     await this.req('/api/agent/relist-result', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),

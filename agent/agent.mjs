@@ -346,6 +346,62 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false, 
   log('再出品：終わりました');
 }
 
+// 写真の出し直し：写真がずれた出品を、同じ商品のメルカリ（なければヤフーフリマ）の正しい写真で出し直す
+//   商品名・説明文・カテゴリ・ブランド・状態・値段は今の出品のまま。出品できたら、ずれた出品を削除する
+//   --check を付けると、読むだけ（出品も削除もしない）
+async function cmdRelistFix(cfg, { platform, mgmt, check }) {
+  const site = SITES[platform];
+  if (!site || !mgmt) { log('使い方：node agent.mjs relist-fix rakuma --mgmt=管理番号,管理番号 [--check]'); return; }
+  const release = await takeLock();
+  if (!release) { log('写真の出し直し：値下げなどが動いているので、あとで試してください'); return; }
+  const app = new App(cfg);
+  let ctx = null;
+  try {
+    ctx = await openBrowser(cfg);
+    const page = ctx.pages()[0] || await ctx.newPage();
+    // 先に出品の一覧を読み直して、再出品した新しい出品をアプリで在庫に結び付ける
+    const listings = await site.listListings(page);
+    await app.sendListings(site.PLATFORM, listings, listings.length > 0);
+    const q = await app.relistFix({ platform, mgmt });
+    for (const m of q.missing || []) log(`写真の出し直し：${m}`);
+    for (const it of q.items) {
+      const src = SITES[it.source.key];
+      log(`■ 写真の出し直し ${it.mgmt_no} ${site.name}（正しい写真：${src.name}）${it.title}`);
+      const dir = join(HERE, 'work', `fix_${it.external_id}`);
+      try {
+        const good = await src.readListing(page, { ...it, key: it.source.key, external_id: it.source.external_id, url: it.source.url || '' });
+        const cur = await site.readListing(page, it);
+        log(`  ${src.name}の写真 ${good.images.length}枚／今の${site.name}の写真 ${cur.images.length}枚・${cur.price}円`);
+        if (!good.images.length || good.images.length > it.max_photos) throw new Error(`${src.name}の写真が${good.images.length}枚で、使えません`);
+        if (!cur.title || !cur.description || !cur.price) throw new Error(`今の${site.name}の出品の商品名・説明文・値段が読めませんでした`);
+        if (check) { log('  （読むだけ：出品も削除もしていません）'); continue; }
+        const files = await downloadImages(page, good.images, dir, good.referer);
+        if (files.length !== good.images.length) throw new Error(`写真を全部保存できませんでした（${files.length}／${good.images.length}枚）`);
+        const notes = [];
+        const item = { item_id: it.item_id, mgmt_no: it.mgmt_no, title: cur.title, description: cur.description,
+          brand: cur.brand || it.brand || '', condition: cur.condition || '目立った傷や汚れなし', category: cur.category };
+        const r = await site.createDraft(page, item, { platform: it.key, price: cur.price, shipping: it.shipping, max_photos: it.max_photos, publish: true, old_id: it.external_id }, files, notes);
+        const base = { key: it.key, item_id: it.item_id, old_external_id: it.external_id, test: true };
+        await app.relistResult({ ...base, stage: 'published', new_external_id: r?.id || null, title: cur.title, old_price: cur.price, new_price: cur.price, message: `写真の出し直し（${src.name}の写真 ${files.length}枚） / ${notes.join(' / ')}` });
+        log(`  正しい写真で出品しました ${notes.join(' / ')}`);
+        const d = await site.deleteOld(page, it);
+        if (!d.verified) throw new Error('写真がずれた出品の「削除」を押しましたが、消えたか確かめられませんでした。手で消してください');
+        await app.relistResult({ ...base, stage: 'deleted', new_external_id: r?.id || null });
+        log('  写真がずれた出品を削除しました');
+      } catch (e) {
+        const shot = await screenshot(page, `fix_${it.mgmt_no}_${it.key}`);
+        log(`  できませんでした：${String(e.message).split('\n')[0].slice(0, 200)}（画面の記録：${shot}）`);
+        if (e instanceof LoginError) throw e;
+      }
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  } finally {
+    if (ctx) await ctx.close();
+    await release();
+  }
+  log('写真の出し直し：終わりました');
+}
+
 // 毎晩の値下げ（フリマごとに時間帯と件数が決まっている）
 //   ラクマ 19:00〜20:00・メルカリ 21:00〜22:00・ヤフーフリマ 22:00〜23:00（各50件・ランダム）
 //   PCが動いていなかった時：ラクマ・ヤフーフリマは起動した時から取り戻す（ヤフーフリマが先）。メルカリは手動（アプリに一覧）
@@ -852,6 +908,10 @@ try {
         log('画面の目印：\n' + raw.join('\n'));
       } finally { await ctx.close(); }
     }
+  }
+  else if (cmd === 'relist-fix') {
+    const mgmt = (process.argv.find((x) => x.startsWith('--mgmt=')) || '').slice(7);
+    await cmdRelistFix(cfg, { platform: process.argv[3], mgmt, check: process.argv.includes('--check') });
   }
   else if (cmd === 'relist-finish') {
     // 新しい出品はできたのに、古い出品が残った時の後始末（例：node agent.mjs relist-finish rakuma <新しい出品のID>）

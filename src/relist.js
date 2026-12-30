@@ -95,6 +95,34 @@ async function queue(env, url) {
   return json({ items: out, skipped, settings: { days: s.days, increase: s.increase, per_day: s.per_day } });
 }
 
+// PCへ：写真の出し直し（写真がずれた出品を、ほかのフリマの正しい写真で出し直す）
+//   target：出し直す出品（今のもの）／source：正しい写真を読む出品（メルカリ → ヤフーフリマの順）
+async function fixQueue(env, url) {
+  const key = url.searchParams.get('platform');
+  const platform = NAME[key];
+  const mgmts = (url.searchParams.get('mgmt') || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!platform || !mgmts.length) return fail('フリマと管理番号を指定してください');
+  const items = [];
+  const missing = [];
+  for (const m of mgmts) {
+    const target = await env.DB.prepare(`SELECT pl.external_id, pl.url, pl.price, pl.title, i.id AS item_id, i.mgmt_no, i.brand
+        FROM platform_listings pl JOIN items i ON i.id = pl.item_id
+        WHERE pl.platform = ? AND pl.status = 'active' AND i.mgmt_no = ? AND i.status != 'sold'
+        ORDER BY pl.first_seen_at DESC LIMIT 1`).bind(platform, m).first();
+    if (!target) { missing.push(`${m}：${platform}の出品が見つかりません`); continue; }
+    let source = null;
+    for (const sp of ['メルカリ', 'ヤフーフリマ']) {
+      if (sp === platform) continue;
+      source = await env.DB.prepare(`SELECT pl.platform, pl.external_id, pl.url FROM platform_listings pl
+          WHERE pl.platform = ? AND pl.status = 'active' AND pl.item_id = ? ORDER BY pl.first_seen_at DESC LIMIT 1`).bind(sp, target.item_id).first();
+      if (source) { source.key = KEY[sp]; break; }
+    }
+    if (!source) { missing.push(`${m}：正しい写真を読める出品（メルカリ・ヤフーフリマ）がありません`); continue; }
+    items.push({ key, platform, ...target, source, shipping: SHIPPING[key], max_photos: 20 });
+  }
+  return json({ items, missing });
+}
+
 // PCから：結果
 async function result(req, env) {
   const b = await req.json().catch(() => null);
@@ -146,6 +174,7 @@ export async function relistedItemFor(env, platform, title) {
 export async function handleRelistAgent(req, env, url) {
   if (req.method === 'GET' && url.pathname === '/api/agent/relist-queue') return queue(env, url);
   if (req.method === 'POST' && url.pathname === '/api/agent/relist-result') return result(req, env);
+  if (req.method === 'GET' && url.pathname === '/api/agent/relist-fix') return fixQueue(env, url);
   return null;
 }
 
