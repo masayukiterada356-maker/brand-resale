@@ -209,3 +209,44 @@ export function deleteOld(page, old) {
     itemUrl,
   }, old);
 }
+
+// 下書き「出品していた」から、商品名が同じ下書きを探して、文字・カテゴリ・ブランド・状態・値段を読む（何も保存しない）
+const normTitle = (t) => String(t || '').replace(/[\s\u3000]+/g, '').slice(0, 30);
+export async function readDraft(page, title) {
+  await page.goto('https://fril.jp/draft', { waitUntil: 'domcontentloaded' });
+  await pause(3000, 4500);
+  await ensureLoggedIn(page, /login|signin|sign_in/, name);
+  await page.locator('a[href="#after-selling-tab"]').first().click().catch(() => {});
+  await pause(2500, 3500);
+  for (let i = 0; i < 15; i++) {
+    const more = page.locator('#after-selling-tab').getByText('続きを見る').first();
+    if (!(await more.isVisible().catch(() => false))) break;
+    await more.click().catch(() => {});
+    await pause(2000, 3000);
+  }
+  const want = normTitle(title);
+  const hits = await page.evaluate((want) => {
+    const pane = document.querySelector('#after-selling-tab') || document;
+    const norm = (t) => String(t || '').replace(/[\s\u3000]+/g, '').replace(/編集|削除/g, '');
+    return [...pane.querySelectorAll('a[href*="/drafts/"][href$="/edit"]')].map((a) => {
+      let row = a; for (let i = 0; i < 6 && row.parentElement; i++) { row = row.parentElement; if ((row.innerText || '').length > 15) break; }
+      return { href: a.getAttribute('href'), text: norm(row.innerText) };
+    }).filter((r) => r.text.includes(want)).map((r) => r.href);
+  }, want);
+  const uniq = [...new Set(hits)];
+  if (!uniq.length) throw new StepError('下書き', `下書き「出品していた」に「${title}」が見つかりません`);
+  if (uniq.length > 1) throw new StepError('下書き', `下書きに「${title}」が${uniq.length}件あります。どれか分からないので止めます`);
+  const editUrl = new globalThis.URL(uniq[0], 'https://fril.jp').href;
+  await page.goto(editUrl, { waitUntil: 'domcontentloaded' });
+  await pause(3500, 5000);
+  await page.locator('input[name="itemName"]').first().waitFor({ timeout: 20000 }).catch(() => {});
+  const t = await readValue(page, ['input[name="itemName"]']);
+  const description = await readValue(page, ['textarea[name="detail"]']);
+  const price = Number((await readValue(page, ['input[name="sellPrice"]'])).replace(/\D/g, '')) || null;
+  const condition = STATUS_NAME[await page.locator('select[name="status"]').inputValue().catch(() => '')] || '';
+  const btnText = async (label) => ((await pickerButton(page, label).innerText().catch(() => '')) || '').trim().replace(/\s*>\s*/g, ' > ');
+  const category = await btnText('カテゴリ');
+  const brand = await btnText('ブランド');
+  return { draft_url: editUrl, title: t, description, price, condition,
+    category: category && category !== '指定なし' ? category : '', brand: brand && brand !== '指定なし' ? brand : '' };
+}

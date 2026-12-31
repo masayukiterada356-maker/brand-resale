@@ -349,7 +349,8 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false, 
 // 写真の出し直し：写真がずれた出品を、同じ商品のメルカリ（なければヤフーフリマ）の正しい写真で出し直す
 //   商品名・説明文・カテゴリ・ブランド・状態・値段は今の出品のまま。出品できたら、ずれた出品を削除する
 //   --check を付けると、読むだけ（出品も削除もしない）
-async function cmdRelistFix(cfg, { platform, mgmt, check }) {
+const normT = (t) => String(t || '').replace(/[\s\u3000]+/g, '');
+async function cmdRelistFix(cfg, { platform, mgmt, check, draft = false }) {
   const site = SITES[platform];
   if (!site || !mgmt) { log('使い方：node agent.mjs relist-fix rakuma --mgmt=管理番号,管理番号 [--check]'); return; }
   const release = await takeLock();
@@ -362,7 +363,7 @@ async function cmdRelistFix(cfg, { platform, mgmt, check }) {
     // 先に出品の一覧を読み直して、再出品した新しい出品をアプリで在庫に結び付ける
     const listings = await site.listListings(page);
     await app.sendListings(site.PLATFORM, listings, listings.length > 0);
-    const q = await app.relistFix({ platform, mgmt });
+    const q = await app.relistFix({ platform, mgmt, draft });
     for (const m of q.missing || []) log(`写真の出し直し：${m}`);
     for (const it of q.items) {
       const src = SITES[it.source.key];
@@ -370,8 +371,13 @@ async function cmdRelistFix(cfg, { platform, mgmt, check }) {
       const dir = join(HERE, 'work', `fix_${it.external_id}`);
       try {
         const good = await src.readListing(page, { ...it, key: it.source.key, external_id: it.source.external_id, url: it.source.url || '' });
-        const cur = await site.readListing(page, it);
-        log(`  ${src.name}の写真 ${good.images.length}枚／今の${site.name}の写真 ${cur.images.length}枚・${cur.price}円`);
+        const cur = draft ? await site.readDraft(page, it.title) : await site.readListing(page, it);
+        if (draft) {
+          log(`  下書き：${cur.draft_url}｜${cur.category}｜${cur.brand}｜${cur.condition}`);
+          if (normT(cur.title) !== normT(it.title)) throw new Error(`下書きの商品名が違います（${cur.title}）`);
+          if (!cur.category) throw new Error('下書きのカテゴリが読めませんでした');
+        }
+        log(`  ${src.name}の写真 ${good.images.length}枚／${draft ? '下書き' : `今の${site.name}の写真 ${cur.images.length}枚`}・${cur.price}円`);
         if (!good.images.length || good.images.length > it.max_photos) throw new Error(`${src.name}の写真が${good.images.length}枚で、使えません`);
         if (!cur.title || !cur.description || !cur.price) throw new Error(`今の${site.name}の出品の商品名・説明文・値段が読めませんでした`);
         if (check) { log('  （読むだけ：出品も削除もしていません）'); continue; }
@@ -380,7 +386,11 @@ async function cmdRelistFix(cfg, { platform, mgmt, check }) {
         const notes = [];
         const item = { item_id: it.item_id, mgmt_no: it.mgmt_no, title: cur.title, description: cur.description,
           brand: cur.brand || it.brand || '', condition: cur.condition || '目立った傷や汚れなし', category: cur.category };
-        const r = await site.createDraft(page, item, { platform: it.key, price: cur.price, shipping: it.shipping, max_photos: it.max_photos, publish: true, old_id: it.external_id }, files, notes);
+        const r = await site.createDraft(page, item, { platform: it.key, price: cur.price, shipping: it.shipping, max_photos: it.max_photos, publish: true, old_id: draft ? undefined : it.external_id }, files, notes);
+        if (draft) {
+          // 下書きから直した時：新しい出品は、出品一覧を読んだ時に同じ商品へ結び付く（削除するものはない）
+          log(`  正しい写真で出品しました（下書きはそのまま残しています） ${notes.join(' / ')}`);
+        } else {
         const base = { key: it.key, item_id: it.item_id, old_external_id: it.external_id, test: true };
         await app.relistResult({ ...base, stage: 'published', new_external_id: r?.id || null, title: cur.title, old_price: cur.price, new_price: cur.price, message: `写真の出し直し（${src.name}の写真 ${files.length}枚） / ${notes.join(' / ')}` });
         log(`  正しい写真で出品しました ${notes.join(' / ')}`);
@@ -388,6 +398,7 @@ async function cmdRelistFix(cfg, { platform, mgmt, check }) {
         if (!d.verified) throw new Error('写真がずれた出品の「削除」を押しましたが、消えたか確かめられませんでした。手で消してください');
         await app.relistResult({ ...base, stage: 'deleted', new_external_id: r?.id || null });
         log('  写真がずれた出品を削除しました');
+        }
       } catch (e) {
         const shot = await screenshot(page, `fix_${it.mgmt_no}_${it.key}`);
         log(`  できませんでした：${String(e.message).split('\n')[0].slice(0, 200)}（画面の記録：${shot}）`);
@@ -911,7 +922,7 @@ try {
   }
   else if (cmd === 'relist-fix') {
     const mgmt = (process.argv.find((x) => x.startsWith('--mgmt=')) || '').slice(7);
-    await cmdRelistFix(cfg, { platform: process.argv[3], mgmt, check: process.argv.includes('--check') });
+    await cmdRelistFix(cfg, { platform: process.argv[3], mgmt, check: process.argv.includes('--check'), draft: process.argv.includes('--draft') });
   }
   else if (cmd === 'relist-finish') {
     // 新しい出品はできたのに、古い出品が残った時の後始末（例：node agent.mjs relist-finish rakuma <新しい出品のID>）

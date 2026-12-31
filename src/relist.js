@@ -102,13 +102,14 @@ async function fixQueue(env, url) {
   const platform = NAME[key];
   const mgmts = (url.searchParams.get('mgmt') || '').split(',').map((x) => x.trim()).filter(Boolean);
   if (!platform || !mgmts.length) return fail('フリマと管理番号を指定してください');
+  const draft = url.searchParams.get('draft') === '1'; // 下書きに戻した出品を直す時（今は出品されていない）
   const items = [];
   const missing = [];
   for (const m of mgmts) {
     const target = await env.DB.prepare(`SELECT pl.external_id, pl.url, pl.price, pl.title, i.id AS item_id, i.mgmt_no, i.brand
         FROM platform_listings pl JOIN items i ON i.id = pl.item_id
-        WHERE pl.platform = ? AND pl.status = 'active' AND i.mgmt_no = ? AND i.status != 'sold'
-        ORDER BY pl.first_seen_at DESC LIMIT 1`).bind(platform, m).first();
+        WHERE pl.platform = ? AND i.mgmt_no = ? AND i.status != 'sold' AND (? = 1 OR pl.status = 'active')
+        ORDER BY pl.first_seen_at DESC LIMIT 1`).bind(platform, m, draft ? 1 : 0).first();
     if (!target) { missing.push(`${m}：${platform}の出品が見つかりません`); continue; }
     let source = null;
     for (const sp of ['メルカリ', 'ヤフーフリマ']) {

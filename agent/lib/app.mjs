@@ -46,8 +46,8 @@ export class App {
     return (await this.req(`/api/agent/relist-queue?${q}`)).json();
   }
 
-  async relistFix({ platform, mgmt }) {
-    return (await this.req(`/api/agent/relist-fix?${new URLSearchParams({ platform, mgmt })}`)).json();
+  async relistFix({ platform, mgmt, draft }) {
+    return (await this.req(`/api/agent/relist-fix?${new URLSearchParams({ platform, mgmt, draft: draft ? '1' : '' })}`)).json();
   }
 
   async relistResult(body) {
