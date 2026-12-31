@@ -350,7 +350,7 @@ async function cmdRelist(cfg, { test = false, platform = '', draftOnly = false, 
 //   商品名・説明文・カテゴリ・ブランド・状態・値段は今の出品のまま。出品できたら、ずれた出品を削除する
 //   --check を付けると、読むだけ（出品も削除もしない）
 const normT = (t) => String(t || '').replace(/[\s\u3000]+/g, '');
-async function cmdRelistFix(cfg, { platform, mgmt, check, draft = false }) {
+async function cmdRelistFix(cfg, { platform, mgmt, check, draft = false, categoryOverride = '' }) {
   const site = SITES[platform];
   if (!site || !mgmt) { log('使い方：node agent.mjs relist-fix rakuma --mgmt=管理番号,管理番号 [--check]'); return; }
   const release = await takeLock();
@@ -385,7 +385,7 @@ async function cmdRelistFix(cfg, { platform, mgmt, check, draft = false }) {
         if (files.length !== good.images.length) throw new Error(`写真を全部保存できませんでした（${files.length}／${good.images.length}枚）`);
         const notes = [];
         const item = { item_id: it.item_id, mgmt_no: it.mgmt_no, title: cur.title, description: cur.description,
-          brand: cur.brand || it.brand || '', condition: cur.condition || '目立った傷や汚れなし', category: cur.category };
+          brand: cur.brand || it.brand || '', condition: cur.condition || '目立った傷や汚れなし', category: categoryOverride || cur.category };
         const r = await site.createDraft(page, item, { platform: it.key, price: cur.price, shipping: it.shipping, max_photos: it.max_photos, publish: true, old_id: draft ? undefined : it.external_id }, files, notes);
         if (draft) {
           // 下書きから直した時：新しい出品は、出品一覧を読んだ時に同じ商品へ結び付く（削除するものはない）
@@ -922,7 +922,8 @@ try {
   }
   else if (cmd === 'relist-fix') {
     const mgmt = (process.argv.find((x) => x.startsWith('--mgmt=')) || '').slice(7);
-    await cmdRelistFix(cfg, { platform: process.argv[3], mgmt, check: process.argv.includes('--check'), draft: process.argv.includes('--draft') });
+    await cmdRelistFix(cfg, { platform: process.argv[3], mgmt, check: process.argv.includes('--check'), draft: process.argv.includes('--draft'),
+      categoryOverride: (process.argv.find((x) => x.startsWith('--category=')) || '').slice(11) });
   }
   else if (cmd === 'relist-finish') {
     // 新しい出品はできたのに、古い出品が残った時の後始末（例：node agent.mjs relist-finish rakuma <新しい出品のID>）
