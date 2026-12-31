@@ -964,6 +964,45 @@ try {
       }
     } finally { await ctx.close(); }
   }
+  else if (cmd === 'rakuma-drafts') {
+    // 読むだけ：ラクマの下書き「出品していた」の一覧と、1件目の下書きの写真の所を記録する（保存も出品もしない）
+    const ctx = await openBrowser(cfg);
+    try {
+      const page = ctx.pages()[0] || await ctx.newPage();
+      await page.goto('https://fril.jp/draft', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(4000);
+      await page.locator('a[href="#after-selling-tab"]').first().click().catch(() => {});
+      await page.waitForTimeout(3000);
+      const rows = await page.evaluate(() => {
+        const pane = document.querySelector('#after-selling-tab') || document;
+        return [...pane.querySelectorAll('a[href*="/drafts/"][href$="/edit"]')].filter((a) => a.getClientRects().length).map((a) => {
+          let row = a; for (let i = 0; i < 6 && row.parentElement; i++) { row = row.parentElement; if ((row.innerText || '').length > 15) break; }
+          return `${a.getAttribute('href')}｜${(row.innerText || '').replace(/\s+/g, ' ').replace(/編集|削除/g, '').trim().slice(0, 70)}`;
+        });
+      });
+      log(`出品していた：${rows.length}件\n${rows.join('\n')}`);
+      await screenshot(page, 'rakuma_drafts');
+      const first = process.argv[3] || (rows[0] || '').split('｜')[0];
+      if (first) {
+        await page.goto(new URL(first, 'https://fril.jp').href, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(5000);
+        const info = await page.evaluate(() => ({
+          url: location.href,
+          imgs: [...document.querySelectorAll('img')].filter((e) => e.getClientRects().length && /fril/.test(e.src)).map((e) => e.src.slice(0, 90)).slice(0, 30),
+          buttons: [...document.querySelectorAll('button, a, [role=button], input[type=submit]')].filter((e) => e.getClientRects().length)
+            .map((e) => `${e.tagName}:${(e.innerText || e.value || e.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 30)}`).filter((x) => !/:$/.test(x)).slice(0, 60),
+          files: [...document.querySelectorAll('input[type=file]')].length,
+        }));
+        log(JSON.stringify(info, null, 1));
+        await screenshot(page, 'rakuma_draft_edit');
+        const menu = page.locator('button').filter({ hasText: '画像メニュー' }).first();
+        if (await menu.count()) {
+          await menu.click().catch(() => {}); await page.waitForTimeout(1500);
+          const opts = await page.evaluate(() => [...document.querySelectorAll('[role=menu] *, [role=menuitem], ul li, button')].filter((e) => e.getClientRects().length && e.children.length === 0).map((e) => (e.innerText || '').trim()).filter((t) => t && t.length < 20).slice(-25));
+          log('画像メニューを開いた時：' + opts.join(' / '));
+          await screenshot(page, 'rakuma_draft_menu');
+        }
+      }
+    } finally { await ctx.close(); }
+  }
   else if (cmd === 'peek-delete') {
     // 「商品を削除する」を押して出てくる確認の窓を記録するだけ（確定のボタンは押さない）（例：node agent.mjs peek-delete <編集画面のURL>）
     const ctx = await openBrowser(cfg);
