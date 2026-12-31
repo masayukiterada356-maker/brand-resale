@@ -920,6 +920,46 @@ try {
       } finally { await ctx.close(); }
     }
   }
+  else if (cmd === 'rakuma-delete-drafts') {
+    // ラクマの下書きを、指定した番号のものだけ削除する（例：node agent.mjs rakuma-delete-drafts <下書きの番号> ...）
+    const ids = process.argv.slice(3).filter((x) => /^[0-9a-f]{32}$/.test(x));
+    const ctx = await openBrowser(cfg);
+    try {
+      const page = ctx.pages()[0] || await ctx.newPage();
+      page.on('dialog', (d) => { log(`  確認：「${d.message()}」→ OK`); d.accept().catch(() => {}); });
+      const openList = async () => {
+        await page.goto('https://fril.jp/draft', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(4000);
+        await page.locator('a[href="#after-selling-tab"]').first().click().catch(() => {});
+        await page.waitForTimeout(3000);
+        for (let i = 0; i < 15; i++) {
+          const more = page.locator('#after-selling-tab').getByText('続きを見る').first();
+          if (!(await more.isVisible().catch(() => false))) break;
+          await more.click().catch(() => {}); await page.waitForTimeout(2500);
+        }
+      };
+      for (const id of ids) {
+        await openList();
+        const link = page.locator(`a[href="/drafts/${id}"]`).filter({ hasText: '削除' }).first();
+        if (!(await link.count())) { log(`下書き ${id}：見つかりません（もう消えています）`); continue; }
+        const row = await link.evaluate((a) => { let r = a; for (let i = 0; i < 6 && r.parentElement; i++) { r = r.parentElement; if ((r.innerText || '').length > 15) break; } return (r.innerText || '').replace(/\s+/g, ' ').replace(/編集|削除/g, '').trim().slice(0, 60); });
+        await link.scrollIntoViewIfNeeded().catch(() => {});
+        await link.click();
+        await page.waitForTimeout(2500);
+        // 画面の中の確認（ポップアップ）が出たら、その中の「削除する」などを押す
+        const dlg = page.locator('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]').last();
+        if (await dlg.isVisible().catch(() => false)) {
+          const ok = dlg.locator('button, a, [role=button]').filter({ hasText: /^\s*(削除する|削除|OK|はい)\s*$/ }).last();
+          const label = (await ok.innerText().catch(() => '')).trim();
+          if (label) { await ok.click(); log(`  確認の画面：「${label}」を押しました`); }
+        }
+        await page.waitForTimeout(3000);
+        await openList();
+        const still = await page.locator(`a[href="/drafts/${id}"]`).count();
+        log(`下書き ${id}「${row}」：${still ? '消えていません' : '削除しました'}`);
+        if (still) await screenshot(page, `draft_delete_${id.slice(0, 8)}`);
+      }
+    } finally { await ctx.close(); }
+  }
   else if (cmd === 'rakuma-category') {
     // 出品中のラクマの商品のカテゴリを直す（例：node agent.mjs rakuma-category "商品名" "レディース > アクセサリー > ネックレス"）
     const [title, path] = [process.argv[3], process.argv[4]];
