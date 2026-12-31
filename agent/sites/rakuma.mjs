@@ -250,3 +250,27 @@ export async function readDraft(page, title) {
   return { draft_url: editUrl, title: t, description, price, condition,
     category: category && category !== '指定なし' ? category : '', brand: brand && brand !== '指定なし' ? brand : '' };
 }
+
+// 出品中の商品のカテゴリだけを直す（編集画面 → カテゴリを選び直す → 確認する → 更新する）
+import { saveEditForm } from './price-common.mjs';
+export async function fixCategory(page, id, path) {
+  const parts = String(path).split('>').map((x) => x.trim()).filter(Boolean);
+  await page.goto(editUrl(id), { waitUntil: 'domcontentloaded' });
+  await pause(3500, 5000);
+  await ensureLoggedIn(page, /login|signin|sign_in/, name);
+  const btn = pickerButton(page, 'カテゴリ');
+  await btn.waitFor({ timeout: 20000 });
+  const before = (await btn.innerText()).trim();
+  await btn.scrollIntoViewIfNeeded().catch(() => {});
+  await btn.click();
+  await pause(1500, 2500);
+  if (!(await dialogOpen(page))) throw new StepError('カテゴリ', '一覧が開きませんでした');
+  const r = await walkTree(page, parts, () => categoryOptions(page), async () => !(await dialogOpen(page)), { maxDepth: 6, fallbacks: [] });
+  const shown = (await btn.innerText().catch(() => '')).trim();
+  if (!r.ok || !shown.includes(parts[parts.length - 1])) throw new StepError('カテゴリ', `選べませんでした（${r.chosen.join(' > ')}／${shown}）。保存していません`);
+  await saveEditForm(page, { saveTexts: ['確認する'], confirmTexts: ['変更する', '更新する', 'この内容で変更する', 'この内容で更新する', '変更を保存する', '保存する'], confirmChecks: ['お届け前鑑定', '後から鑑定'] });
+  await page.goto(editUrl(id), { waitUntil: 'domcontentloaded' });
+  await pause(3500, 5000);
+  const after = ((await pickerButton(page, 'カテゴリ').innerText().catch(() => '')) || '').trim();
+  return { before, after, ok: after.includes(parts[parts.length - 1]) };
+}

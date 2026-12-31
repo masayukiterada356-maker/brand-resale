@@ -385,11 +385,11 @@ async function cmdRelistFix(cfg, { platform, mgmt, check, draft = false, categor
         if (files.length !== good.images.length) throw new Error(`写真を全部保存できませんでした（${files.length}／${good.images.length}枚）`);
         const notes = [];
         const item = { item_id: it.item_id, mgmt_no: it.mgmt_no, title: cur.title, description: cur.description,
-          brand: cur.brand || it.brand || '', condition: cur.condition || '目立った傷や汚れなし', category: categoryOverride || cur.category };
+          brand: cur.brand || it.brand || '', condition: cur.condition || '目立った傷や汚れなし', category: String(categoryOverride || cur.category).split('>').map((x) => x.trim()).filter(Boolean) };
         const r = await site.createDraft(page, item, { platform: it.key, price: cur.price, shipping: it.shipping, max_photos: it.max_photos, publish: true, old_id: draft ? undefined : it.external_id }, files, notes);
         if (draft) {
           // 下書きから直した時：新しい出品は、出品一覧を読んだ時に同じ商品へ結び付く（削除するものはない）
-          log(`  正しい写真で出品しました（下書きはそのまま残しています） ${notes.join(' / ')}`);
+          log(`  正しい写真で出品しました（新しい出品：${r?.id || '?'}・下書きはそのまま残しています） ${notes.join(' / ')}`);
         } else {
         const base = { key: it.key, item_id: it.item_id, old_external_id: it.external_id, test: true };
         await app.relistResult({ ...base, stage: 'published', new_external_id: r?.id || null, title: cur.title, old_price: cur.price, new_price: cur.price, message: `写真の出し直し（${src.name}の写真 ${files.length}枚） / ${notes.join(' / ')}` });
@@ -919,6 +919,23 @@ try {
         log('画面の目印：\n' + raw.join('\n'));
       } finally { await ctx.close(); }
     }
+  }
+  else if (cmd === 'rakuma-category') {
+    // 出品中のラクマの商品のカテゴリを直す（例：node agent.mjs rakuma-category "商品名" "レディース > アクセサリー > ネックレス"）
+    const [title, path] = [process.argv[3], process.argv[4]];
+    const ctx = await openBrowser(cfg);
+    try {
+      const page = ctx.pages()[0] || await ctx.newPage();
+      const site = SITES.rakuma;
+      const list = await site.listListings(page);
+      const hits = list.filter((l) => normT(l.title).includes(normT(title).slice(0, 25)));
+      if (hits.length !== 1) log(`カテゴリを直す：「${title}」の出品が${hits.length}件です。止めます ${hits.map((h) => h.external_id).join(' ')}`);
+      else {
+        const r = await site.fixCategory(page, hits[0].external_id, path);
+        log(`カテゴリを直す：${hits[0].external_id}「${r.before}」→「${r.after}」 ${r.ok ? 'できました' : 'できていません'}`);
+        await screenshot(page, 'rakuma_category_fixed');
+      }
+    } finally { await ctx.close(); }
   }
   else if (cmd === 'relist-fix') {
     const mgmt = (process.argv.find((x) => x.startsWith('--mgmt=')) || '').slice(7);

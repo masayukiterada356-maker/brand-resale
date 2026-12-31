@@ -177,6 +177,15 @@ export async function stopListing(page, { editUrl, openEdit, stopTexts }, item) 
 }
 
 // 画面に見えているボタンの文字（エラーの時に、どのボタンがあるかを知らせる）
+// 編集画面で変えた内容を保存する（保存のボタン → 確認の画面でチェック → 最後のボタン）
+export async function saveEditForm(page, { saveTexts, confirmTexts, confirmChecks = [] }) {
+  await clickStep(page, '保存', saveTexts);
+  await pause(2500, 3500);
+  for (const t of confirmChecks) await checkBox(page, t);
+  await clickEnabled(page, '確認の画面', confirmTexts);
+  await sleep(4000);
+}
+
 export async function visibleButtons(page) {
   const texts = await page.$$eval('button, a[role="button"], input[type=submit]', (els) => els
     .filter((e) => e.offsetParent !== null)
