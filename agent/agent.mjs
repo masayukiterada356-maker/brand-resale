@@ -952,12 +952,13 @@ try {
     const ctx = await openBrowser(cfg);
     try {
       const page = ctx.pages()[0] || await ctx.newPage();
-      for (const u of process.argv.slice(3)) {
+      for (const u of process.argv.slice(3).filter((x) => !x.startsWith('--'))) {
         await page.goto(u, { waitUntil: "domcontentloaded" }); await page.waitForTimeout(4000);
-        const b = await page.evaluate(() => [...document.querySelectorAll('button, a, input[type=submit], [role=button], [role=menuitem], li')]
+        const grep = (process.argv.find((x) => x.startsWith('--grep=')) || '').slice(7) || '削除|停止|取り消|取消|編集|delete|…|・・・|その他|メニュー';
+        const b = await page.evaluate((GREP) => [...document.querySelectorAll('button, a, input[type=submit], [role=button], [role=menuitem], li')]
           .filter((e) => e.getClientRects().length)
           .map((e) => `${e.tagName}:${(e.innerText || e.value || e.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40)}${e.getAttribute('href') ? ' → ' + e.getAttribute('href').slice(0, 70) : ''}`)
-          .filter((x) => /削除|停止|取り消|取消|編集|delete|…|・・・|その他|メニュー/i.test(x)).slice(0, 40));
+          .filter((x) => new RegExp(GREP, 'i').test(x)).slice(0, 80), grep);
         log(`== ${page.url()}\n${b.join('\n')}`);
         await screenshot(page, 'peek');
       }
