@@ -141,6 +141,7 @@ async function listItems(url, env) {
   const sql = `SELECT i.id, i.mgmt_no, i.supplier_code, s.name AS supplier_name, i.purchase_date,
       i.brand, i.category, i.name, i.model, i.rank, i.cost, i.status, i.supplier_images_json,
       i.thumb_version, i.channel, i.invoice_status, i.listed_date, sa.sold_date, sa.price AS sold_price, sa.profit, sa.platform AS sold_platform,
+      (i.status = 'sold' AND sa.fee IS NOT NULL AND COALESCE(sa.memo, '') NOT LIKE '%発送：%') AS ship_pending,
       (SELECT CASE WHEN l.ready = 1 THEN 'ready' ELSE 'draft' END FROM listings l WHERE l.item_id = i.id) AS listing_state,
       COALESCE(i.thumb_photo_id, (SELECT p.drive_id FROM photos p WHERE p.item_id = i.id ORDER BY p.folder_id, p.position LIMIT 1)) AS photo_id,
       CAST(COALESCE(julianday(sa.sold_date), julianday('now', '+9 hours')) - julianday(i.purchase_date) AS INTEGER) AS days
@@ -159,7 +160,8 @@ async function listItems(url, env) {
   const totals = await env.DB.prepare(`SELECT
       COALESCE(SUM(status != 'sold'), 0) AS count, COALESCE(SUM(CASE WHEN status != 'sold' THEN cost END), 0) AS cost,
       COALESCE(SUM(status = 'in_stock'), 0) AS unlisted, COALESCE(SUM(CASE WHEN status = 'in_stock' THEN cost END), 0) AS unlisted_cost,
-      COALESCE(SUM(status = 'listed'), 0) AS listed, COALESCE(SUM(status = 'sold'), 0) AS sold
+      COALESCE(SUM(status = 'listed'), 0) AS listed, COALESCE(SUM(status = 'sold'), 0) AS sold,
+      (SELECT COUNT(*) FROM sales sa JOIN items x ON x.id = sa.item_id WHERE x.status = 'sold' AND sa.fee IS NOT NULL AND COALESCE(sa.memo, '') NOT LIKE '%発送：%') AS ship_pending
     FROM items`).first();
   return json({ items, totals });
 }

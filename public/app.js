@@ -60,8 +60,13 @@ async function viewItems() {
     ${listView === 'review' ? '<p class="note">Geminiが作った出品文です。写真・文・価格を確かめて「確認して保存」を押すと、夜中に自宅PCが3つのフリマに下書きを作ります。</p>' : ''}
     <div class="seg" id="views">${Object.entries(VIEWS).map(([k, v]) => `<button data-v="${k}" class="${k === listView ? 'on' : ''}">${v}</button>`).join('')}</div>
     <input class="search" id="q" type="search" placeholder="管理番号・ブランド・商品名で探す" value="${esc(searchText)}">
+    <a class="card banner warn" id="ship-pending" href="#/" style="display:none"></a>
     <div class="list" id="list"></div>
 `;
+  document.getElementById('ship-pending').addEventListener('click', (e) => {
+    e.preventDefault();
+    document.querySelector('#views button[data-v="sold"]')?.click();
+  });
   document.querySelectorAll('#views button').forEach((b) => b.addEventListener('click', () => {
     listView = b.dataset.v;
     document.querySelectorAll('#views button').forEach((x) => x.classList.toggle('on', x === b));
@@ -108,6 +113,11 @@ async function loadList() {
     const t = data.totals;
     document.getElementById('s-count').innerHTML = `${t.count}点<span class="sub-stat">未出品 ${t.unlisted}・出品中 ${t.listed}</span>`;
     document.getElementById('s-cost').innerHTML = `${yen(t.cost)}<span class="sub-stat">未出品 ${yen(t.unlisted_cost)}</span>`;
+    const $sp = document.getElementById('ship-pending');
+    if ($sp) {
+      $sp.style.display = t.ship_pending ? '' : 'none';
+      $sp.innerHTML = t.ship_pending ? `<b>発送未選択が ${t.ship_pending}件</b> あります。発送の種類を選ぶと利益が確定します${listView === 'sold' ? '' : '（「売れた」の一覧で見られます）'}` : '';
+    }
     if (!data.items.length) {
       $list.innerHTML = searchText
         ? `<div class="empty">「${esc(searchText)}」に合う商品はありません</div>`
@@ -126,7 +136,8 @@ async function loadList() {
           ${it.status === 'sold' ? `
           <div class="yen">${yen(it.sold_price)}</div>
           <div class="days ${it.profit < 0 ? 'neg' : ''}">利益 ${yen(it.profit)}</div>
-          <div class="days">${esc((it.sold_date || '').slice(2).replace(/-/g, '/'))}・${it.days}日</div>` : `
+          <div class="days">${esc((it.sold_date || '').slice(2).replace(/-/g, '/'))}・${it.days}日</div>
+          ${it.ship_pending ? '<span class="chip conflict">発送未選択</span>' : ''}` : `
           <div class="yen">${yen(it.cost)}</div>
           <div class="days">${it.days}日目</div>
           ${it.status === 'listed' ? `<span class="chip ok">出品中${it.channel ? '・' + esc(it.channel) : ''}</span>` : ''}
@@ -175,7 +186,8 @@ async function viewItem(id) {
       </div>
       ${it.sale ? `
       <div class="card">
-        <h2>売れた記録</h2>
+        <h2>売れた記録${it.sale.fee != null && !/発送：/.test(it.sale.memo || '') ? ' <span class="chip conflict">発送未選択</span>' : ''}</h2>
+        ${it.sale.fee != null && !/発送：/.test(it.sale.memo || '') ? '<p class="note">下で発送の種類を選ぶと、送料と梱包材が入って利益が確定します。</p>' : ''}
         <dl class="kv">
           <dt>売れた場所</dt><dd>${esc(it.sale.platform || '')}</dd>
           <dt>売れた日</dt><dd>${esc(it.sale.sold_date || '')}（${it.days}日）</dd>
@@ -187,7 +199,7 @@ async function viewItem(id) {
           ${it.sale.photo_fee ? `<dt>撮影代</dt><dd>${yen(it.sale.photo_fee)}</dd>` : ''}
           ${it.sale.extra_shipping ? `<dt>送料（その他）</dt><dd>${yen(it.sale.extra_shipping)}</dd>` : ''}
           ${it.sale.repair ? `<dt>リペア</dt><dd>${yen(it.sale.repair)}</dd>` : ''}
-          <dt>利益</dt><dd><b class="${it.sale.profit < 0 ? 'neg' : ''}">${yen(it.sale.profit)}</b></dd>
+          <dt>利益</dt><dd><b class="${it.sale.profit < 0 ? 'neg' : ''}">${yen(it.sale.profit)}</b>${it.sale.fee != null && !/発送：/.test(it.sale.memo || '') ? '（まだ確定していません）' : ''}</dd>
         </dl>
         ${it.sale.fee != null && !/発送：/.test(it.sale.memo || '') ? `
         <div class="ship-box">
