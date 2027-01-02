@@ -111,6 +111,8 @@ async function updateShipping(itemId, req, env) {
   if (!sale) return fail('売れた記録がありません', 404);
   const shipping = b.shipping !== undefined && b.shipping !== ''
     ? Number(b.shipping) : (SHIPPING[b.ship_type]?.[sale.platform] ?? sale.shipping ?? 0);
+  if (!Number.isInteger(shipping) || shipping < 0) return fail('送料は0以上の数字で入れてください');
+  if (b.ship_type && !SHIPPING[b.ship_type] && b.ship_type !== 'その他') return fail('発送の種類が正しくありません');
   // 梱包材：入れていなければ、発送の種類の決まった金額
   const packing = b.packing !== undefined && b.packing !== '' && b.packing !== null
     ? Number(b.packing) : (PACKING[b.ship_type] ?? sale.packing ?? 0);

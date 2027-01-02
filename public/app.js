@@ -46,6 +46,31 @@ let searchText = '';
 let listView = 'stock';
 const VIEWS = { stock: '在庫', unlisted: '未出品', listed: '出品中', sold: '売れた' };
 
+// 発送の種類のボタン（最後に「その他」：送料を手で入れる）
+function setupShipTypes(it, cfg) {
+  const $t = document.getElementById('ship-types');
+  if (!$t) return;
+  $t.innerHTML = Object.keys(cfg.shipping).map((t) => `<button type="button" class="chip-btn" data-t="${t}">${t}<br><small>送料${yen(cfg.shipping[t][it.sale.platform] ?? 0)}＋梱包${yen(cfg.packing[t] ?? 0)}</small></button>`).join('')
+    + '<button type="button" class="chip-btn" data-t="その他">その他<br><small>送料を入れる</small></button>';
+  const send = async (type, shipping) => {
+    try {
+      const body = { ship_type: type, packing: document.getElementById('ship-pack').value };
+      if (shipping !== undefined) body.shipping = shipping;
+      const r = await api(`/api/items/${it.id}/shipping`, { method: 'POST', body: JSON.stringify(body) });
+      toast(`発送：${type}　利益 ${yen(r.profit)}`);
+      viewItem(it.id);
+    } catch (e) { toast(e.message); }
+  };
+  $t.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.t !== 'その他') return send(b.dataset.t);
+    const v = prompt('送料（円）を入れてください', '');
+    if (v === null) return;
+    const n = Number(String(v).normalize('NFKC').replace(/[,円\s]/g, ''));
+    if (!Number.isInteger(n) || n < 0) return toast('送料は0以上の数字で入れてください');
+    send('その他', n);
+  }));
+}
+
 async function viewItems() {
   setHeader('在庫', 'items');
   $view.innerHTML = `
@@ -205,7 +230,7 @@ async function viewItem(id) {
         <div class="ship-box">
           <h2 style="margin-top:12px">発送する時：発送の種類をタップ</h2>
           <div class="chips" id="ship-types"></div>
-          <p class="note">タップすると送料と梱包材が入り、入金額と利益を計算し直します。</p>
+          <p class="note">タップすると送料と梱包材が入り、入金額と利益を計算し直します。「その他」は送料を手で入れます（梱包材は下で変えられます）。</p>
           <details><summary class="note">梱包材の金額を変える時</summary>
             <label class="field" style="margin-top:6px"><span>梱包材（円）空欄なら決まった金額</span><input type="number" inputmode="numeric" id="ship-pack" class="num" placeholder="空欄＝決まった金額"></label>
           </details>
@@ -258,15 +283,7 @@ async function viewItem(id) {
     document.getElementById('sold-open')?.addEventListener('click', () => openSold(it));
     if (document.getElementById('ship-types')) {
       api('/api/sales/config').then((cfg) => {
-        const $t = document.getElementById('ship-types');
-        $t.innerHTML = Object.keys(cfg.shipping).map((t) => `<button type="button" class="chip-btn" data-t="${t}">${t}<br><small>送料${yen(cfg.shipping[t][it.sale.platform] ?? 0)}＋梱包${yen(cfg.packing[t] ?? 0)}</small></button>`).join('');
-        $t.querySelectorAll('button').forEach((b) => b.addEventListener('click', async () => {
-          try {
-            const r = await api(`/api/items/${it.id}/shipping`, { method: 'POST', body: JSON.stringify({ ship_type: b.dataset.t, packing: document.getElementById('ship-pack').value }) });
-            toast(`発送：${b.dataset.t}　利益 ${yen(r.profit)}`);
-            viewItem(it.id);
-          } catch (e) { toast(e.message); }
-        }));
+        setupShipTypes(it, cfg);
       }).catch(() => {});
     }
     document.getElementById('undo-sold')?.addEventListener('click', async () => {
@@ -881,15 +898,7 @@ function renderInvoice(it) {
     document.getElementById('sold-open')?.addEventListener('click', () => openSold(it));
     if (document.getElementById('ship-types')) {
       api('/api/sales/config').then((cfg) => {
-        const $t = document.getElementById('ship-types');
-        $t.innerHTML = Object.keys(cfg.shipping).map((t) => `<button type="button" class="chip-btn" data-t="${t}">${t}<br><small>送料${yen(cfg.shipping[t][it.sale.platform] ?? 0)}＋梱包${yen(cfg.packing[t] ?? 0)}</small></button>`).join('');
-        $t.querySelectorAll('button').forEach((b) => b.addEventListener('click', async () => {
-          try {
-            const r = await api(`/api/items/${it.id}/shipping`, { method: 'POST', body: JSON.stringify({ ship_type: b.dataset.t, packing: document.getElementById('ship-pack').value }) });
-            toast(`発送：${b.dataset.t}　利益 ${yen(r.profit)}`);
-            viewItem(it.id);
-          } catch (e) { toast(e.message); }
-        }));
+        setupShipTypes(it, cfg);
       }).catch(() => {});
     }
     document.getElementById('undo-sold')?.addEventListener('click', async () => {
@@ -1036,15 +1045,7 @@ async function generateListing(it) {
     document.getElementById('sold-open')?.addEventListener('click', () => openSold(it));
     if (document.getElementById('ship-types')) {
       api('/api/sales/config').then((cfg) => {
-        const $t = document.getElementById('ship-types');
-        $t.innerHTML = Object.keys(cfg.shipping).map((t) => `<button type="button" class="chip-btn" data-t="${t}">${t}<br><small>送料${yen(cfg.shipping[t][it.sale.platform] ?? 0)}＋梱包${yen(cfg.packing[t] ?? 0)}</small></button>`).join('');
-        $t.querySelectorAll('button').forEach((b) => b.addEventListener('click', async () => {
-          try {
-            const r = await api(`/api/items/${it.id}/shipping`, { method: 'POST', body: JSON.stringify({ ship_type: b.dataset.t, packing: document.getElementById('ship-pack').value }) });
-            toast(`発送：${b.dataset.t}　利益 ${yen(r.profit)}`);
-            viewItem(it.id);
-          } catch (e) { toast(e.message); }
-        }));
+        setupShipTypes(it, cfg);
       }).catch(() => {});
     }
     document.getElementById('undo-sold')?.addEventListener('click', async () => {
